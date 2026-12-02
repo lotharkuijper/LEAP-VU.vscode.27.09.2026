@@ -154,9 +154,9 @@ async function translateContentOne(text, targetLang, format) {
   return out || null;
 }
 
-// Vertaal een groepje korte plain-fragmenten in één JSON-mode call.
-// `items` = [{ hash, text }] (uniek per hash). Geeft Map hash->vertaling.
-async function translateContentBatch(items, targetLang) {
+// Vertaal een groepje korte fragmenten van één formaat ('plain' of 'term') in
+// één JSON-mode call. `items` = [{ hash, text }] (uniek per hash). Geeft Map hash->vertaling.
+async function translateContentBatch(items, targetLang, format = 'plain') {
   const out = new Map();
   if (!items.length) return out;
   const idToHash = new Map();
@@ -170,7 +170,7 @@ async function translateContentBatch(items, targetLang) {
     const body = {
       model: OPENAI_MODEL,
       messages: [
-        { role: 'system', content: buildContentBatchPrompt(targetLang) },
+        { role: 'system', content: buildContentBatchPrompt(targetLang, format) },
         { role: 'user', content: JSON.stringify(payload) },
       ],
       response_format: { type: 'json_object' },
@@ -508,9 +508,10 @@ export function registerDocumentRoutes(app) {
       for (const m of misses) if (!byHash.has(m.hash)) byHash.set(m.hash, m);
       const uniques = [...byHash.values()];
 
-      // Lange/markdown-fragmenten: losse call. Korte plain: gebundelde JSON-call.
-      const singles = uniques.filter(u => u.format === 'markdown' || u.text.length > CONTENT_BATCH_INLINE_MAX_CHARS);
-      const shorts = uniques.filter(u => u.format === 'plain' && u.text.length <= CONTENT_BATCH_INLINE_MAX_CHARS);
+      // Lange/markdown-fragmenten: losse call. Korte plain/term: gebundelde
+      // JSON-call per formaat (elk formaat heeft zijn eigen vertaalregels).
+      const isShort = u => u.format !== 'markdown' && u.text.length <= CONTENT_BATCH_INLINE_MAX_CHARS;
+      const singles = uniques.filter(u => !isShort(u));
 
       const resultByHash = new Map();
       for (const u of singles) {
@@ -518,23 +519,25 @@ export function registerDocumentRoutes(app) {
         if (t) resultByHash.set(u.hash, t);
       }
       // Chunk de korte fragmenten op aantal + totale tekens.
-      let chunk = [];
-      let chunkChars = 0;
-      const flush = async () => {
-        if (!chunk.length) return;
-        const m = await translateContentBatch(chunk, targetLang);
-        for (const [h, v] of m) resultByHash.set(h, v);
-        chunk = [];
-        chunkChars = 0;
-      };
-      for (const u of shorts) {
-        if (chunk.length >= CONTENT_BATCH_MAX_ITEMS || (chunkChars + u.text.length) > CONTENT_BATCH_MAX_CHARS) {
-          await flush();
+      for (const format of ['plain', 'term']) {
+        let chunk = [];
+        let chunkChars = 0;
+        const flush = async () => {
+          if (!chunk.length) return;
+          const m = await translateContentBatch(chunk, targetLang, format);
+          for (const [h, v] of m) resultByHash.set(h, v);
+          chunk = [];
+          chunkChars = 0;
+        };
+        for (const u of uniques.filter(x => isShort(x) && x.format === format)) {
+          if (chunk.length >= CONTENT_BATCH_MAX_ITEMS || (chunkChars + u.text.length) > CONTENT_BATCH_MAX_CHARS) {
+            await flush();
+          }
+          chunk.push(u);
+          chunkChars += u.text.length;
         }
-        chunk.push(u);
-        chunkChars += u.text.length;
+        await flush();
       }
-      await flush();
 
       // Persist (idempotent op unique(source_hash,target_lang)) en map terug op keys.
       const toUpsert = [];

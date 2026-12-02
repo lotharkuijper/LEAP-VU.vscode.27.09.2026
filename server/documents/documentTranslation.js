@@ -111,8 +111,10 @@ export function buildTranslationPrompt(targetCode, sourceType) {
 
 // Ondersteunde formaten van te vertalen content. 'markdown' = rich text
 // (cursusinfo-body, via tiptap-markdown opgeslagen); 'plain' = platte tekst /
-// korte labels (briefing, namen, categorieën).
-export const CONTENT_FORMATS = ['markdown', 'plain'];
+// korte labels (briefing, namen, categorieën); 'term' = platte tekst van een
+// begrip (naam of definitie): vaktermen worden juist wél vertaald, naar de term
+// die in de doeltaal gangbaar is.
+export const CONTENT_FORMATS = ['markdown', 'plain', 'term'];
 export function normalizeContentFormat(format) {
   return CONTENT_FORMATS.includes(format) ? format : 'plain';
 }
@@ -142,6 +144,20 @@ export function isTranslatableText(text) {
   return /\p{L}/u.test(t);
 }
 
+// Wat onvertaald blijft. Gewone content houdt vaktermen ongewijzigd; een begrip
+// ('term') is juist zelf de vakterm en krijgt de gangbare term in de doeltaal,
+// zodat een student de lijst met begrippen in de eigen taal ziet.
+function keepRules(fmt) {
+  if (fmt === 'term') {
+    return [
+      '- These are subject concepts. Translate each concept name into the established technical term that a textbook or course in the target language would use, not a literal word-by-word rendering. Keep the same grammatical form (singular/plural, noun/verb).',
+      '- Keep the original only when there is no established equivalent: names of specific people, places, institutions, laws, works or brands, and acronyms.',
+      '- Keep code, formulas, units and numbers unchanged.',
+    ];
+  }
+  return ['- Keep proper nouns, person names, brand names, acronyms, technical terms, code, units and numbers unchanged.'];
+}
+
 // System-prompt voor één content-fragment. Strikt: alleen vertalen, eigennamen/
 // vaktermen/formules/URLs behouden, opmaak behouden. Markdown-modus behoudt de
 // Markdown-structuur; plain-modus voegt géén opmaak toe.
@@ -154,7 +170,7 @@ export function buildContentTranslationPrompt(targetCode, format) {
     'Rules:',
     `- Output ONLY the translation in ${target}. No preamble, no notes, no quotation marks around the result, no original text.`,
     '- Translate faithfully; do not summarize, add, or omit content.',
-    '- Keep proper nouns, person names, brand names, acronyms, technical terms, code, units and numbers unchanged.',
+    ...keepRules(fmt),
     '- Leave URLs and email addresses untouched.',
     '- If the text is already in the target language, return it unchanged.',
   ];
@@ -174,16 +190,19 @@ export function buildContentTranslationPrompt(targetCode, format) {
 // System-prompt voor een GEBUNDELDE vertaling van meerdere korte platte-tekst-
 // fragmenten in één JSON-call (kostenbesparend). Het model krijgt een JSON-object
 // {id: tekst} en moet exact dezelfde sleutels teruggeven met vertaalde waarden.
-export function buildContentBatchPrompt(targetCode) {
+export function buildContentBatchPrompt(targetCode, format = 'plain') {
   const lang = findLanguage(targetCode);
   const target = lang ? lang.promptName : 'the requested language';
+  const fmt = normalizeContentFormat(format);
   return [
     `You are a professional translator for an academic learning platform. Translate each string value into ${target}.`,
-    'You receive a JSON object whose values are short UI texts (titles, names, labels, categories, single sentences or short paragraphs).',
+    fmt === 'term'
+      ? 'You receive a JSON object whose values are concepts from course material: concept names, or short definitions of a concept.'
+      : 'You receive a JSON object whose values are short UI texts (titles, names, labels, categories, single sentences or short paragraphs).',
     'Rules:',
     `- Return ONLY a JSON object with EXACTLY the same keys. Each value must be the ${target} translation of the corresponding input value.`,
     '- Do not add, remove, reorder or rename keys. No commentary, no extra fields.',
-    '- Keep proper nouns, person names, brand names, acronyms, technical terms, code, units and numbers unchanged.',
+    ...keepRules(fmt),
     '- Leave URLs and email addresses untouched.',
     '- If a value is already in the target language, return it unchanged.',
     '- Preserve any line breaks inside a value.',

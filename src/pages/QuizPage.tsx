@@ -36,6 +36,9 @@ import { MathText } from '../components/MathText';
 import { useConceptOrder } from '../hooks/useConceptOrder';
 import { sortByCourseOrder } from '../lib/conceptOrder';
 import { ConceptPlaceDot, ConceptPlaceLegend } from '../components/concepts/ConceptPlace';
+import { useConceptNames } from '../hooks/useConceptNames';
+import { AutoTranslatedNotice } from '../components/AutoTranslatedNotice';
+import { intlLocale } from '../i18n/languages';
 import {
   Play,
   CheckCircle,
@@ -140,8 +143,8 @@ function formatDateTime(iso: string, lang = 'nl'): string {
   } catch { return iso; }
 }
 
-function topicsLabelOf(row: QuizAttemptRow, lang = 'nl'): string {
-  if (Array.isArray(row.topics) && row.topics.length > 0) return row.topics.join(', ');
+function topicsLabelOf(row: QuizAttemptRow, lang = 'nl', topicName: (name: string) => string = (n) => n): string {
+  if (Array.isArray(row.topics) && row.topics.length > 0) return row.topics.map(topicName).join(', ');
   const dict = translations[lang as 'nl' | 'en'] as Record<string, string>;
   return dict['quiz.noTopic'] ?? '(—)';
 }
@@ -159,6 +162,13 @@ export function QuizPage() {
 
   // Setup
   const [availableTopics, setAvailableTopics] = useState<QuizTopic[]>([]);
+  // Begripnamen in de taal die de gebruiker koos; opslaan en de quizopdracht gebruiken het origineel.
+  const topicT = useConceptNames(availableTopics);
+  // Eerdere quizzen bewaren de begripnaam zoals die toen was; toon die ook vertaald.
+  const topicNameOfOriginal = (name: string) => {
+    const tp = availableTopics.find(x => x.name === name);
+    return tp ? topicT.nameOf(tp) : name;
+  };
   const [topicsLoading, setTopicsLoading] = useState(false);
   const [topicsError, setTopicsError] = useState<string | null>(null);
   const [topicsSource, setTopicsSource] = useState<QuizTopic['source'] | null>(null);
@@ -375,11 +385,12 @@ export function QuizPage() {
     setAttemptsLoading(false);
   }, [profile, activeCourse]);
 
+  // Zoeken en sorteren op de naam in de taal van de gebruiker (en het origineel).
   const filteredTopics = useMemo(() => {
-    const q = topicSearch.trim().toLowerCase();
-    const list = q ? availableTopics.filter(t => t.name.toLowerCase().includes(q)) : availableTopics;
-    return places ? sortByCourseOrder(list, x => x.id, x => x.name, places) : list;
-  }, [availableTopics, topicSearch, places]);
+    const list = availableTopics.filter(x => topicT.matches(x, topicSearch));
+    return sortByCourseOrder(list, x => x.id, topicT.nameOf, places, intlLocale(lang));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availableTopics, topicSearch, places, lang, topicT.values]);
 
   const selectedTopics = useMemo(
     () => availableTopics.filter(t => selectedTopicIds.has(t.id)),
@@ -766,6 +777,7 @@ export function QuizPage() {
             {!topicsLoading && availableTopics.length > 0 && (
               <ConceptProgressCard
                 topics={availableTopics}
+                nameOf={topicT.nameOf}
                 attempts={attempts}
                 places={places}
                 onPractice={(ids) => {
@@ -825,6 +837,13 @@ export function QuizPage() {
                       data-testid="input-topic-search"
                     />
                   </div>
+                  <AutoTranslatedNotice
+                    className="mb-2"
+                    isTranslating={topicT.isTranslating}
+                    isTranslated={topicT.isTranslated}
+                    showOriginal={topicT.showOriginal}
+                    onToggle={topicT.setShowOriginal}
+                  />
 
                   {places && <ConceptPlaceLegend className="mb-1" />}
                   <div
@@ -850,7 +869,7 @@ export function QuizPage() {
                           />
                           {places && <ConceptPlaceDot place={places.get(topic.id)} />}
                           <div className="flex-1 min-w-0">
-                            <div className="text-sm font-medium text-gray-900 truncate">{topic.name}</div>
+                            <div className="text-sm font-medium text-gray-900 truncate">{topicT.nameOf(topic)}</div>
                           </div>
                         </label>
                       );
@@ -865,11 +884,11 @@ export function QuizPage() {
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-800 text-xs"
                           data-testid={`chip-selected-topic-${topic.id}`}
                         >
-                          {topic.name}
+                          {topicT.nameOf(topic)}
                           <button
                             onClick={() => toggleTopic(topic.id)}
                             className="hover:text-cyan-900"
-                            aria-label={t('quiz.removeTopicLabel', { name: topic.name })}
+                            aria-label={t('quiz.removeTopicLabel', { name: topicT.nameOf(topic) })}
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -899,7 +918,7 @@ export function QuizPage() {
                               className="flex items-center justify-between text-xs"
                               data-testid={`avail-row-${topic.id}`}
                             >
-                              <span className="text-gray-800 truncate flex-1 mr-2">{topic.name}</span>
+                              <span className="text-gray-800 truncate flex-1 mr-2">{topicT.nameOf(topic)}</span>
                               <span className="flex items-center gap-1.5">
                                 <span
                                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${hasRag ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'}`}
@@ -1182,7 +1201,8 @@ export function QuizPage() {
           error={attemptsError}
           expandedId={expandedAttemptId}
           onToggleExpand={(id) => setExpandedAttemptId(prev => prev === id ? null : id)}
-          onAskDelete={(row) => setDeleteDialog({ id: row.id, label: topicsLabelOf(row, lang) })}
+          onAskDelete={(row) => setDeleteDialog({ id: row.id, label: topicsLabelOf(row, lang, topicNameOfOriginal) })}
+          topicName={topicNameOfOriginal}
           lang={lang}
         />
 
@@ -1205,7 +1225,7 @@ export function QuizPage() {
   // READY SCREEN
   // ────────────────────────────────────────────────────────────
   if (state === 'ready') {
-    const topicsText = selectedTopics.map(topic => topic.name).join(', ');
+    const topicsText = selectedTopics.map(topicT.nameOf).join(', ');
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="chic-card p-8 space-y-6 text-center">
@@ -1284,7 +1304,7 @@ export function QuizPage() {
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">{selectedTopics.map(topic => topic.name).join(', ')}</h1>
+            <h1 className="text-2xl font-bold text-gray-900">{selectedTopics.map(topicT.nameOf).join(', ')}</h1>
             <p className="text-gray-600 text-sm">
               {QUESTION_TYPE_META[questionType].label} — {difficultyLabel(difficulty, lang)} {t('quiz.level')}
             </p>
@@ -1533,7 +1553,7 @@ export function QuizPage() {
   if (state === 'completed') {
     const percentage = computeScorePercentage(questions, answers);
     const passed = percentage >= 70;
-    const topicsText = selectedTopics.map(t => t.name).join(', ');
+    const topicsText = selectedTopics.map(topicT.nameOf).join(', ');
 
     return (
       <div className="max-w-4xl mx-auto space-y-6">
@@ -1758,7 +1778,7 @@ function QuestionReviewCard({ index, question, answer }: { index: number; questi
 }
 
 function ResultsList({
-  attempts, loading, error, expandedId, onToggleExpand, onAskDelete, lang = 'nl',
+  attempts, loading, error, expandedId, onToggleExpand, onAskDelete, lang = 'nl', topicName = (n: string) => n,
 }: {
   attempts: QuizAttemptRow[];
   loading: boolean;
@@ -1766,6 +1786,8 @@ function ResultsList({
   expandedId: string | null;
   onToggleExpand: (id: string) => void;
   onAskDelete: (row: QuizAttemptRow) => void;
+  /** Begripnaam (zoals opgeslagen) → naam in de taal van de gebruiker. */
+  topicName?: (name: string) => string;
   lang?: string;
 }) {
   const { t } = useLanguage();
@@ -1805,7 +1827,7 @@ function ResultsList({
                       {score == null ? '–' : `${score}%`}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="font-medium text-gray-900 truncate">{topicsLabelOf(row, lang)}</div>
+                      <div className="font-medium text-gray-900 truncate">{topicsLabelOf(row, lang, topicName)}</div>
                       <div className="text-xs text-gray-500 flex items-center gap-2 flex-wrap">
                         <Calendar className="w-3 h-3" /> {formatDateTime(row.created_at, lang)}
                         <span>•</span>

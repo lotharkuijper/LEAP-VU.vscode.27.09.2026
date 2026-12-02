@@ -21,9 +21,11 @@ function barColor(m: number) {
   return 'bg-accent-500';
 }
 
-export function ConceptProgressCard({ topics, attempts, onPractice, now, places = null }: {
+export function ConceptProgressCard({ topics, attempts, onPractice, now, places = null, nameOf = (p) => p.name }: {
   topics: ProgressTopic[];
   attempts: ProgressAttempt[];
+  /** Getoonde naam (in de taal van de gebruiker). Pogingen blijven gekoppeld via de originele naam. */
+  nameOf?: (p: ProgressTopic) => string;
   /** Plek in de stof (server/concepts/conceptOrder.js): nieuwe begrippen op volgorde van de stof. */
   places?: Map<string, ConceptPlace> | null;
   onPractice: (ids: string[]) => void;
@@ -66,7 +68,7 @@ export function ConceptProgressCard({ topics, attempts, onPractice, now, places 
           // Op een smal scherm schuiven balk en label naar een tweede regel, zodat de naam leesbaar blijft.
           <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0" data-testid={`row-progress-${p.id}`}>
             {places && <ConceptPlaceDot place={places.get(p.id)} />}
-            <span className="min-w-[10rem] flex-1 truncate text-sm text-gray-800" title={p.name}>{p.name}</span>
+            <span className="min-w-[10rem] flex-1 truncate text-sm text-gray-800" title={nameOf(p)}>{nameOf(p)}</span>
             {p.mastery != null ? (
               <span className="flex w-28 shrink-0 items-center gap-2">
                 <span className="h-2 flex-1 overflow-hidden rounded bg-gray-100">

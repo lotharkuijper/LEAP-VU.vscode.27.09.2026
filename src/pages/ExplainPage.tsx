@@ -23,7 +23,7 @@ import type { Database } from '../lib/database.types';
 import { RAGStatusIndicator } from '../components/RAGStatusIndicator';
 import { NoticeBanner, useNotice } from '../components/Notice';
 import { AutoTranslatedNotice } from '../components/AutoTranslatedNotice';
-import { useContentTranslation, type TranslatableItem } from '../hooks/useContentTranslation';
+import { useConceptNames } from '../hooks/useConceptNames';
 import { tStatic } from '../i18n/translations';
 import { explainPartView, type ExplainPart } from '../lib/courseFeatures';
 import { ImproveExplanation } from '../components/explain/ImproveExplanation';
@@ -293,7 +293,6 @@ export function ExplainPage() {
   const { activeCourseId: activeCourse } = useActiveCourse();
   const courseFeatures = useCourseFeatures();
   const [concepts, setConcepts] = useState<Concept[]>([]);
-  const [filteredConcepts, setFilteredConcepts] = useState<Concept[]>([]);
   const [selectedConcept, setSelectedConcept] = useState<Concept | null>(null);
   // Plek van elk begrip in de stof (server/concepts/conceptOrder.js): volgorde + kleurverloop.
   const places = useConceptOrder(activeCourse);
@@ -336,17 +335,11 @@ export function ExplainPage() {
   } | null>(null);
   const [conceptSource, setConceptSource] = useState<'course' | 'global' | 'empty' | null>(null);
   const [conceptsLoading, setConceptsLoading] = useState(false);
-  // Vertaal begrip-namen naar de actieve taal (Task #288). De definities worden
-  // bewust niet getoond (de oefening is juist uitleggen zonder voorkennis), dus
-  // alleen de zichtbare naam gaat mee.
-  const conceptItems: Record<string, TranslatableItem> = {};
-  for (const c of concepts) {
-    if (c?.id) {
-      conceptItems[`name:${c.id}`] = { text: c.name, format: 'plain' };
-    }
-  }
-  const conceptT = useContentTranslation(conceptItems);
-  const conceptName = (c: Concept) => conceptT.values[`name:${c.id}`] || c.name;
+  // Begripnamen in de taal die de gebruiker koos. De definities worden bewust
+  // niet getoond (de oefening is juist uitleggen zonder voorkennis), dus alleen
+  // de zichtbare naam gaat mee.
+  const conceptT = useConceptNames(concepts);
+  const conceptName = conceptT.nameOf;
   const [ragSettings, setRagSettings] = useState<RagSettings>(RAG_DEFAULTS);
   const [history, setHistory] = useState<ExplanationHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -392,10 +385,6 @@ export function ExplainPage() {
   useEffect(() => {
     if (profile) loadHistory();
   }, [profile, activeCourse]);
-
-  useEffect(() => {
-    filterConcepts();
-  }, [searchTerm, concepts]);
 
   const loadHistory = async () => {
     const session = (await supabase.auth.getSession()).data.session;
@@ -554,19 +543,14 @@ export function ExplainPage() {
     }
   };
 
-  const filterConcepts = () => {
-    let filtered = concepts;
-    const term = searchTerm.trim().toLowerCase();
-    if (term) {
-      filtered = filtered.filter(c => {
-        if (c.name.toLowerCase().includes(term)) return true;
-        if (c.definition && c.definition.toLowerCase().includes(term)) return true;
-        if (Array.isArray(c.key_points) && c.key_points.some(kp => kp.toLowerCase().includes(term))) return true;
-        return false;
-      });
-    }
-    setFilteredConcepts(filtered);
-  };
+  // Zoeken op de getoonde (vertaalde) én de originele naam, plus definitie en kernpunten.
+  const searchQuery = searchTerm.trim().toLowerCase();
+  const filteredConcepts = !searchQuery ? concepts : concepts.filter(c => {
+    if (conceptT.matches(c, searchQuery)) return true;
+    if (c.definition && c.definition.toLowerCase().includes(searchQuery)) return true;
+    if (Array.isArray(c.key_points) && c.key_points.some(kp => kp.toLowerCase().includes(searchQuery))) return true;
+    return false;
+  });
 
   const pickConcept = (conceptId: string) => {
     const c = concepts.find(x => x.id === conceptId);
@@ -822,6 +806,12 @@ export function ExplainPage() {
                 data-testid="input-search-concept"
               />
             </div>
+            <AutoTranslatedNotice
+              isTranslating={conceptT.isTranslating}
+              isTranslated={conceptT.isTranslated}
+              showOriginal={conceptT.showOriginal}
+              onToggle={conceptT.setShowOriginal}
+            />
           </div>
 
           {conceptSource === 'global' && !activeCourse && (
@@ -888,10 +878,10 @@ export function ExplainPage() {
 
             const total = concepts.length;
             const sortedAlpha = [...concepts].sort((a, b) =>
-              a.name.localeCompare(b.name, intlLocale(lang), { sensitivity: 'base' })
+              conceptName(a).localeCompare(conceptName(b), intlLocale(lang), { sensitivity: 'base' })
             );
             // Op volgorde van de stof (begin → eind); zonder volgorde alfabetisch.
-            const ordered = places ? sortByCourseOrder(concepts, c => c.id, c => c.name, places, intlLocale(lang)) : sortedAlpha;
+            const ordered = places ? sortByCourseOrder(concepts, c => c.id, conceptName, places, intlLocale(lang)) : sortedAlpha;
 
             if (searchTerm) {
               if (filteredConcepts.length === 0) {
@@ -910,7 +900,7 @@ export function ExplainPage() {
               }
               return (
                 <div className="space-y-2 max-h-[500px] overflow-y-auto" data-testid="list-search-results">
-                  {(places ? sortByCourseOrder(filteredConcepts, c => c.id, c => c.name, places, intlLocale(lang)) : filteredConcepts).map(renderConceptButton)}
+                  {(places ? sortByCourseOrder(filteredConcepts, c => c.id, conceptName, places, intlLocale(lang)) : filteredConcepts).map(renderConceptButton)}
                 </div>
               );
             }
@@ -931,9 +921,9 @@ export function ExplainPage() {
             const shortList = usingRecent ? recentConcepts : ordered.filter(c => !explainedIds.has(c.id)).slice(0, 5);
             const shortHeading = usingRecent ? t('explain.recentlyViewed') : t('explain.recommendedStart');
 
-            const letters = Array.from(new Set(sortedAlpha.map(c => (c.name[0] || '#').toUpperCase()))).sort();
+            const letters = Array.from(new Set(sortedAlpha.map(c => (conceptName(c)[0] || '#').toUpperCase()))).sort();
             const jumpToLetter = (letter: string) => {
-              const target = sortedAlpha.find(c => (c.name[0] || '#').toUpperCase() === letter);
+              const target = sortedAlpha.find(c => (conceptName(c)[0] || '#').toUpperCase() === letter);
               if (!target) return;
               const el = document.getElementById(`concept-item-${target.id}`);
               if (el && 'scrollIntoView' in el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });

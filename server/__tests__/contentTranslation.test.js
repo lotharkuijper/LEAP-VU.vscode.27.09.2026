@@ -94,6 +94,23 @@ describe('content-translation helpers (Task #288)', () => {
       expect(p).toMatch(/same keys/i);
     });
   });
+
+  describe("'term' format (concept names and definitions)", () => {
+    it('is a known format with its own cache hash', () => {
+      expect(normalizeContentFormat('term')).toBe('term');
+      expect(hashContentSource('Rechtsstaat', 'term')).not.toBe(hashContentSource('Rechtsstaat', 'plain'));
+    });
+    it('translates subject terms instead of keeping them, in both prompt kinds', () => {
+      for (const p of [buildContentTranslationPrompt('en', 'term'), buildContentBatchPrompt('en', 'term')]) {
+        expect(p).toMatch(/established technical term/i);
+        expect(p).not.toMatch(/technical terms, code, units and numbers unchanged/i);
+      }
+    });
+    it('plain content still keeps technical terms unchanged', () => {
+      expect(buildContentBatchPrompt('en', 'plain')).toMatch(/technical terms, code, units and numbers unchanged/i);
+      expect(buildContentBatchPrompt('en')).toMatch(/technical terms, code, units and numbers unchanged/i);
+    });
+  });
 });
 
 describe('translate-content abuse protection (Task #289)', () => {

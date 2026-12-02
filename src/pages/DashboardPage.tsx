@@ -23,7 +23,7 @@ import { MarkdownMessage } from '../components/MarkdownMessage';
 import { CourseBannerFrame, type CourseBanner } from '../components/CourseBannerFrame';
 import { AutoTranslatedNotice } from '../components/AutoTranslatedNotice';
 import { SECTION_COLORS, type SectionKey } from '../lib/sectionColors';
-import { useContentTranslation } from '../hooks/useContentTranslation';
+import { useContentTranslation, type TranslatableItem } from '../hooks/useContentTranslation';
 import { useCourseFeatures } from '../hooks/useCourseFeatures';
 import { featureForPath } from '../lib/courseFeatures';
 import { FeatureOffBadge } from '../components/CourseFeatureGate';
@@ -34,8 +34,9 @@ type TileKey = 'chat' | 'explain' | 'quiz' | 'project';
 
 interface LastActivities {
   chat: { label: string } | null;
-  explain: { label: string } | null;
-  quiz: { label: string } | null;
+  // terms: begripnamen zoals opgeslagen; bij het tonen vertaald naar de taal van de gebruiker.
+  explain: { label: string; terms?: string[] } | null;
+  quiz: { label: string; terms?: string[]; suffix?: string } | null;
   project: { label: string } | null;
   journal: { title: string; content: string; id: string; nextStep?: string | null } | null;
 }
@@ -152,6 +153,12 @@ export function DashboardPage() {
     journal: null,
   });
   const [courseInfo, setCourseInfo] = useState<CourseInfo | null>(null);
+  // Begripnamen in de tegels (laatst uitgelegd, laatste quiz) in de taal van de gebruiker.
+  const tileTerms: Record<string, TranslatableItem> = {};
+  for (const term of [...(data.explain?.terms ?? []), ...(data.quiz?.terms ?? [])]) tileTerms[term] = { text: term, format: 'term' };
+  const tileTermsT = useContentTranslation(tileTerms);
+  const tileLabel = (a: { label: string; terms?: string[]; suffix?: string }) =>
+    a.terms ? a.terms.map(x => tileTermsT.values[x] || x).join(', ') + (a.suffix ?? '') : a.label;
   const courseBodyT = useContentTranslation({
     body: { text: courseInfo?.body || '', format: 'markdown' },
   });
@@ -325,7 +332,8 @@ export function DashboardPage() {
           let name: string | undefined;
           if (Array.isArray(concept)) name = concept[0]?.name;
           else if (concept) name = concept.name;
-          next.explain = { label: name?.trim() || t('dashboard.tile.explain.unknown') };
+          const term = name?.trim();
+          next.explain = term ? { label: term, terms: [term] } : { label: t('dashboard.tile.explain.unknown') };
         }
         if (quizRes.data) {
           const topics = (quizRes.data.topics as string[] | null) ?? [];
@@ -334,7 +342,10 @@ export function DashboardPage() {
             ? topics.slice(0, 2).join(', ') + (topics.length > 2 ? ` +${topics.length - 2}` : '')
             : t('dashboard.tile.quiz.unknownTopic');
           const scoreLabel = typeof score === 'number' ? ` · ${score}%` : '';
-          next.quiz = { label: `${topicLabel}${scoreLabel}` };
+          const more = topics.length > 2 ? ` +${topics.length - 2}` : '';
+          next.quiz = topics.length > 0
+            ? { label: `${topicLabel}${scoreLabel}`, terms: topics.slice(0, 2), suffix: `${more}${scoreLabel}` }
+            : { label: `${topicLabel}${scoreLabel}` };
         }
         // Voorkeur: laatste persona-conversatie van de student (titel + persona).
         // Fallback: laatste student_project_sessions rij (alleen titel).
@@ -541,7 +552,7 @@ export function DashboardPage() {
                       data-testid={`tile-${tile.key}-last`}
                     >
                       {t('dashboard.tile.continueAt')}{' '}
-                      <span className="font-medium text-slate-900">{truncate(last!.label, 80)}</span>
+                      <span className="font-medium text-slate-900">{truncate(tileLabel(last!), 80)}</span>
                     </p>
                   ) : (
                     <p
