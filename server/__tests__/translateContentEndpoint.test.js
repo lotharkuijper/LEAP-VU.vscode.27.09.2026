@@ -287,6 +287,27 @@ describe('POST /api/translate-content — cache-miss roept Azure aan en upsert',
     expect(rows[0].source_hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('bundelt begrippen (term) apart van gewone tekst, elk met de eigen vertaalregels', async () => {
+    const fetchMock = mockFetch(async (_url, init) => {
+      const sent = JSON.parse(init.body);
+      const isTerm = /established technical term/.test(sent.messages[0].content);
+      return makeResp(200, batchCompletion({ t0: isTerm ? 'Rule of law' : 'Research question' }));
+    });
+
+    const res = await post(serverAzure, {
+      items: [
+        { key: 'titel', text: 'Onderzoeksvraag', format: 'plain' },
+        { key: 'name:c1', text: 'Rechtsstaat', format: 'term' },
+      ],
+      targetLang: 'en',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.translations).toEqual({ titel: 'Research question', 'name:c1': 'Rule of law' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(h.state.upserts[0]).toHaveLength(2);
+  });
+
   it('vertaalt een markdown-miss via een losse call (geen batch-JSON)', async () => {
     const fetchMock = mockFetch(async () => makeResp(200, chatCompletion('# Vertaalde kop')));
 

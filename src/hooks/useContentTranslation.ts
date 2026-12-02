@@ -8,7 +8,43 @@ import { supabase } from '../lib/supabase';
 // seq-guard, géén react-query (zit niet in dit project). Bij nl of een fout valt
 // de hook stil terug op de originele tekst.
 
-export type ContentFormat = 'markdown' | 'plain';
+// 'term' = naam of definitie van een begrip: de server vertaalt de vakterm naar
+// de gangbare term in de doeltaal (bij 'plain' blijven vaktermen juist staan).
+export type ContentFormat = 'markdown' | 'plain' | 'term';
+
+// Spiegelt de server-caps van POST /api/translate-content (server/documents/
+// routes.js: max 50 fragmenten, max 24000 tekens per aanvraag). Een lange lijst
+// (een cursus met honderden begrippen) gaat zo in porties in plaats van in één
+// aanvraag die de server weigert.
+const MAX_ITEMS_PER_REQUEST = 50;
+const MAX_CHARS_PER_REQUEST = 20000;
+// Hoeveel porties tegelijk: snel genoeg voor een lange lijst, ruim binnen de
+// per-gebruiker rate limit van de server.
+const PARALLEL_REQUESTS = 3;
+
+type Fragment = { key: string; format: ContentFormat; text: string };
+
+/** Verdeel fragmenten in porties die binnen de server-caps vallen. Exported voor tests. */
+export function chunkFragments<T extends { text: string }>(items: T[], maxItems = MAX_ITEMS_PER_REQUEST, maxChars = MAX_CHARS_PER_REQUEST): T[][] {
+  const chunks: T[][] = [];
+  let cur: T[] = [];
+  let chars = 0;
+  for (const it of items) {
+    if (cur.length > 0 && (cur.length >= maxItems || chars + it.text.length > maxChars)) {
+      chunks.push(cur);
+      cur = [];
+      chars = 0;
+    }
+    cur.push(it);
+    chars += it.text.length;
+  }
+  if (cur.length > 0) chunks.push(cur);
+  return chunks;
+}
+
+function formatOf(f: unknown): ContentFormat {
+  return f === 'markdown' || f === 'term' ? f : 'plain';
+}
 
 export interface TranslatableItem {
   text: string | null | undefined;
@@ -52,7 +88,7 @@ export function useContentTranslation(items: Record<string, TranslatableItem>): 
   const entries = Object.entries(items)
     .map(([key, it]) => ({
       key,
-      format: (it?.format === 'markdown' ? 'markdown' : 'plain') as ContentFormat,
+      format: formatOf(it?.format),
       text: typeof it?.text === 'string' ? it.text : '',
     }))
     .filter((e) => e.text.trim().length > 0);
@@ -70,7 +106,7 @@ export function useContentTranslation(items: Record<string, TranslatableItem>): 
 
     // Vul eerst alles wat al in de module-cache zit.
     const fromCache: Record<string, string> = {};
-    const missing: { key: string; format: ContentFormat; text: string }[] = [];
+    const missing: Fragment[] = [];
     for (const e of entries) {
       const hit = cache.get(cacheKey(lang, e.format, e.text));
       if (hit != null) fromCache[e.key] = hit;
@@ -89,31 +125,42 @@ export function useContentTranslation(items: Record<string, TranslatableItem>): 
         const { data: { session } } = await supabase.auth.getSession();
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (session?.access_token) headers['Authorization'] = `Bearer ${session.access_token}`;
-        const res = await fetch('/api/translate-content', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            targetLang: lang,
-            items: missing.map((m) => ({ key: m.key, text: m.text, format: m.format })),
-          }),
-        });
-        if (seq !== seqRef.current) return; // verouderd antwoord
-        if (!res.ok) {
-          setIsTranslating(false);
-          return; // stille terugval op origineel
-        }
-        const data = await res.json();
-        const got: Record<string, unknown> = (data && data.translations) || {};
         const merged: Record<string, string> = { ...fromCache };
-        for (const m of missing) {
-          const tr = got[m.key];
-          if (typeof tr === 'string' && tr) {
-            cache.set(cacheKey(lang, m.format, m.text), tr);
-            merged[m.key] = tr;
+        // Eén portie ophalen; een mislukte portie valt stil terug op het origineel
+        // en houdt de andere porties niet tegen.
+        const fetchChunk = async (chunk: Fragment[]) => {
+          try {
+            const res = await fetch('/api/translate-content', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                targetLang: lang,
+                items: chunk.map((m) => ({ key: m.key, text: m.text, format: m.format })),
+              }),
+            });
+            if (!res.ok || seq !== seqRef.current) return;
+            const data = await res.json();
+            const got: Record<string, unknown> = (data && data.translations) || {};
+            for (const m of chunk) {
+              const tr = got[m.key];
+              if (typeof tr === 'string' && tr) {
+                cache.set(cacheKey(lang, m.format, m.text), tr);
+                merged[m.key] = tr;
+              }
+            }
+            // Toon wat er al is, zodat een lange lijst stap voor stap vertaald verschijnt.
+            if (seq === seqRef.current) setTranslations({ ...merged });
+          } catch {
+            /* stille terugval op origineel */
           }
-        }
-        if (seq !== seqRef.current) return;
-        setTranslations(merged);
+        };
+        const queue = chunkFragments(missing);
+        const worker = async () => {
+          while (queue.length > 0 && seq === seqRef.current) {
+            await fetchChunk(queue.shift()!);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(PARALLEL_REQUESTS, queue.length) }, worker));
       } catch {
         /* stille terugval op origineel */
       } finally {
