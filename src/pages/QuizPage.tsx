@@ -28,9 +28,8 @@ import { PromptDebugBadge } from '../components/PromptDebugBadge';
 import { QuizCheckLLMButton } from '../components/QuizCheckLLMButton';
 import { QuizGenerationProgress, type GenerationPhase } from '../components/QuizGenerationProgress';
 import { estimateQuizSeconds, recordQuizDuration, roundSeconds } from '../lib/quizTimeEstimate';
-import { difficultyForLevel } from '../lib/conceptProgress';
+import { difficultyForLevel } from '../lib/quizDifficulty';
 import { useLearningLevel } from '../hooks/useLearningLevel';
-import { ConceptProgressCard } from '../components/quiz/ConceptProgressCard';
 import { FormulaButton } from '../components/formula/FormulaButton';
 import { MathText } from '../components/MathText';
 import { useConceptOrder } from '../hooks/useConceptOrder';
@@ -772,20 +771,6 @@ export function QuizPage() {
           {/* SETUP LEFT COLUMN */}
           <div className="lg:col-span-2 chic-card p-6 space-y-6">
             <h2 className="text-xl font-bold text-gray-900">{t('quiz.startNew')}</h2>
-
-            {/* JOUW VOORTGANG: wat je per begrip beheerst en wat je nu kunt oefenen */}
-            {!topicsLoading && availableTopics.length > 0 && (
-              <ConceptProgressCard
-                topics={availableTopics}
-                nameOf={topicT.nameOf}
-                attempts={attempts}
-                places={places}
-                onPractice={(ids) => {
-                  setSelectedTopicIds(new Set(ids));
-                  if (setupValidationError) setSetupValidationError(null);
-                }}
-              />
-            )}
 
             {/* TOPICS */}
             <div>

@@ -102,7 +102,7 @@ en daarnaast de modules met de eigenlijke regels. Die modules zijn zoveel mogeli
 | `src/components/ui/` | Bouwstenen zoals `ListRow`, `RowActions`, `alert-dialog`. |
 | `src/components/chat/`, `explain/`, `quiz/`, `concepts/`, `projects/`, `formula/`, `admin/` | Onderdelen voor dat ene gebied (bv. `chat/ChatGoal.tsx`, `formula/FormulaDialog.tsx`, `admin/DesignAssistant.tsx`). |
 | `src/services/` | Praten met de server en Supabase: `llm.service.ts`, `rag.service.ts`, `quiz-session.service.ts` (de quiz via de server), quiz-, upload-, ShareStats- en web-import-services. |
-| `src/lib/` | Gedeelde hulpfuncties zonder schermen: `supabase.ts` (de client), `courseFeatures.ts`, `liveUpdates.ts`, `backgroundTasks.ts`, `conceptProgress.ts`, `mathText.ts`, `badges.ts` (badges tonen; met `components/LearningBadge.tsx`), `database.types.ts`, … |
+| `src/lib/` | Gedeelde hulpfuncties zonder schermen: `supabase.ts` (de client), `courseFeatures.ts`, `liveUpdates.ts`, `backgroundTasks.ts`, `quizDifficulty.ts`, `mathText.ts`, `badges.ts` (badges tonen; met `components/LearningBadge.tsx`), `database.types.ts`, … |
 | `src/hooks/` | React-hooks: `useCourseFeatures`, `useChatAttachments`, `useLearningLevel`, `useLeerlijn`, … |
 | `src/contexts/` | Gedeelde toestand: `AuthContext` (wie is ingelogd), `ActiveCourseContext` (actieve cursus), `CourseAccessContext`. |
 | `src/features/analytics/` | Frontend van de losse analytics-module. |

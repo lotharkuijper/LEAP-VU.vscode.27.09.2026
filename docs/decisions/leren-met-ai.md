@@ -78,8 +78,8 @@ Concept order and grouping per unit in Ik leg uit: see `docs/decisions/cursusmat
 - Quiz prompts are out of scope of the prompt templates (left as they are; see `docs/decisions/leren-met-ai.md`).
 
 ### Student-facing learning loop
-- "Your progress" on the quiz page (`src/lib/conceptProgress.ts`, client only, the student's own attempts) does spaced repetition: weak first, then due, then new.
-  - The default difficulty follows the learning level.
+- No progress overview, no "x of y practised" and no labels per concept (archived 2026-12-03). LEAP only sees what a student does in LEAP, not the book, the werkgroep or fellow students, so it cannot claim anything about a student's progress. A list of "not practised" and red "still hard" labels discouraged a student who uses LEAP for one difficult topic, and made LEAP a to-do list instead of a tool on the side. The student chooses what to practise. The archived card ("Jouw voortgang per begrip", spaced repetition from the student's own quiz attempts) is in git at commit `ac01707` (`src/lib/conceptProgress.ts`, `src/components/quiz/ConceptProgressCard.tsx`).
+  - The default difficulty follows the learning level (`src/lib/quizDifficulty.ts`).
   - `/quiz?concept=<id>&name=<name>` preselects a concept; Explain links to it.
 - The quiz topic list shows concepts in course order (see `docs/decisions/cursusmateriaal-en-rag.md`).
 

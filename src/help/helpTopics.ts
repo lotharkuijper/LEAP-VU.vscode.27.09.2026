@@ -61,8 +61,6 @@ export const HELP_TOPICS = [
   'canvasPlatforms.settings',
   // Systeemberichten van de beheerder (Beheer → Berichten)
   'systemMessages.compose',
-  // Quiz (student)
-  'quiz.progress',
   // Studentenpagina's (2026-10-20): wat een knop doet, wat bewaard wordt en wie het ziet.
   'student.chat.level',
   'student.chat.readiness',
