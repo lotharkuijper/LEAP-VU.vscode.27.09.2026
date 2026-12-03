@@ -11,6 +11,8 @@ import { JournalSections, hasJournalSections, type JournalSectionsData } from '.
 import { AchievementsView } from '../components/AchievementsView';
 import { HelpTip } from '../components/help/HelpTip';
 import { FormulaButton } from '../components/formula/FormulaButton';
+import { LearningOverview } from '../components/journal/LearningOverview';
+import type { OverviewActivity } from '../lib/learningOverviewDoc';
 import {
   BookText,
   Plus,
@@ -24,6 +26,7 @@ import {
   GraduationCap,
   BarChart3,
   FileText,
+  ClipboardList,
 } from 'lucide-react';
 
 interface JournalEntry {
@@ -41,7 +44,8 @@ interface JournalEntry {
   learning_level?: number | null;
 }
 
-type GroupKey = 'chat' | 'explain' | 'quiz' | 'project' | 'other';
+// Dezelfde vakken als de activiteiten van het leeroverzicht (src/lib/learningOverviewDoc.ts).
+type GroupKey = OverviewActivity;
 
 interface GroupDef {
   key: GroupKey;
@@ -163,6 +167,10 @@ export function FeedbackPage() {
     try { return new URLSearchParams(window.location.search).get('tab') === 'achievements' ? 'achievements' : 'notes'; } catch { return 'notes'; }
   });
   const [initializedOpenGroup, setInitializedOpenGroup] = useState(false);
+  // Leeroverzicht (opt-in per cursus): de student maakt het zelf; staf ziet de knop ook als hij uit staat.
+  const [showOverview, setShowOverview] = useState(false);
+  const overviewOn = courseFeatures.features.learningOverview;
+  const overviewVisible = !!activeCourseId && (overviewOn || courseFeatures.isStaff);
 
   useEffect(() => {
     void loadEntries();
@@ -423,14 +431,29 @@ export function FeedbackPage() {
             {t('feedback.subtitle')}
           </p>
         </div>
-        <button
-          onClick={() => (showForm ? resetForm() : openFormForSection('reflection'))}
-          data-testid="btn-toggle-form"
-          className="whitespace-nowrap flex-shrink-0 px-4 py-2 bg-gradient-to-r from-teal-500 to-teal-600 text-white font-semibold rounded-lg hover:from-teal-600 hover:to-teal-700 transition-all shadow-lg flex items-center gap-2"
-        >
-          <Plus className="w-5 h-5" />
-          {t('feedback.newEntry')}
-        </button>
+        <div className="flex flex-wrap gap-2 flex-shrink-0">
+          {overviewVisible && view === 'notes' && (
+            <button
+              type="button"
+              onClick={() => setShowOverview(v => !v)}
+              data-testid="btn-learning-overview"
+              aria-expanded={showOverview}
+              className="whitespace-nowrap px-4 py-2 bg-white text-teal-700 font-semibold rounded-lg border border-teal-200 hover:bg-teal-50 transition-all flex items-center gap-2"
+            >
+              <ClipboardList className="w-5 h-5" />
+              {t('overview.button')}
+              {!overviewOn && <span className="text-[11px] font-medium text-gray-500">({t('overview.offForStudents')})</span>}
+            </button>
+          )}
+          <button
+            onClick={() => (showForm ? resetForm() : openFormForSection('reflection'))}
+            data-testid="btn-toggle-form"
+            className="whitespace-nowrap px-4 py-2 bg-gradient-to-r from-teal-500 to-teal-600 text-white font-semibold rounded-lg hover:from-teal-600 hover:to-teal-700 transition-all shadow-lg flex items-center gap-2"
+          >
+            <Plus className="w-5 h-5" />
+            {t('feedback.newEntry')}
+          </button>
+        </div>
       </div>
 
       <div className="flex gap-1 rounded-xl bg-white/70 p-1 ring-1 ring-slate-200 w-fit" role="tablist" aria-label={t('feedback.title')}>
@@ -455,6 +478,12 @@ export function FeedbackPage() {
       )}
 
       {view === 'notes' && (<>
+      {showOverview && overviewVisible && (
+        <LearningOverview
+          availableActivities={GROUPS.filter(g => groupOn(g.key)).map(g => g.key)}
+          onClose={() => setShowOverview(false)}
+        />
+      )}
       {showForm && (
         <div className="chic-card p-6" data-testid="journal-form">
           <h2 className="text-xl font-bold text-gray-900 mb-4">

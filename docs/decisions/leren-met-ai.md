@@ -78,8 +78,8 @@ Concept order and grouping per unit in Ik leg uit: see `docs/decisions/cursusmat
 - Quiz prompts are out of scope of the prompt templates (left as they are; see `docs/decisions/leren-met-ai.md`).
 
 ### Student-facing learning loop
-- "Your progress" on the quiz page (`src/lib/conceptProgress.ts`, client only, the student's own attempts) does spaced repetition: weak first, then due, then new.
-  - The default difficulty follows the learning level.
+- No progress overview, no "x of y practised" and no labels per concept (archived 2026-12-03). LEAP only sees what a student does in LEAP, not the book, the werkgroep or fellow students, so it cannot claim anything about a student's progress. A list of "not practised" and red "still hard" labels discouraged a student who uses LEAP for one difficult topic, and made LEAP a to-do list instead of a tool on the side. The student chooses what to practise. The archived card ("Jouw voortgang per begrip", spaced repetition from the student's own quiz attempts) is in git at commit `ac01707` (`src/lib/conceptProgress.ts`, `src/components/quiz/ConceptProgressCard.tsx`).
+  - The default difficulty follows the learning level (`src/lib/quizDifficulty.ts`).
   - `/quiz?concept=<id>&name=<name>` preselects a concept; Explain links to it.
 - The quiz topic list shows concepts in course order (see `docs/decisions/cursusmateriaal-en-rag.md`).
 
@@ -111,6 +111,16 @@ Concept order and grouping per unit in Ik leg uit: see `docs/decisions/cursusmat
 - Every server write to `learning_journal_entries` must first check the journal switch (see `docs/decisions/cursusmateriaal-en-rag.md`); students cannot update journal entries and the browser never calls `.update()` on them (see `docs/decisions/privacy-en-data.md`).
 - Chat reflections ("Opslaan in leerdagboek"): see `docs/decisions/leren-met-ai.md`.
 - No `learning_level` on explanation reflections (see `docs/decisions/leren-met-ai.md`).
+
+### Learning overview (2026-12-03)
+- Why: a teacher asked for formative end-of-course information about students' learning. Decisions (product owner):
+  - Only the student makes the overview, chooses what goes in, edits it, and decides whether to share it (for example as a starting point for a conversation with the teacher). The teacher can never request it from LEAP. LEAP stores nothing and sends nothing.
+  - No judgement: no scores, percentages, grades, levels or verdicts about how successful the student was. It is purely a source for reflection. A teacher may use it as a source of topics in a conversation; the conversation is central, and the overview is not an assessment.
+  - The student's own reflection is optional. The teacher may add at most three optional conversation questions; students see them as suggestions.
+- Where: "Maak een leeroverzicht" in the learning journal (`src/components/journal/LearningOverview.tsx`), `POST /api/journal/overview` (`server/journal/learningOverviewRoutes.js`, pure logic in `server/journal/learningOverview.js`), document output in `src/lib/learningOverviewDoc.ts` (Word via the `docx` package, loaded only on click; PDF via the browser's print dialog).
+- Course switch `learningOverview` is opt-in (off by default) and only works while the journal is on. The conversation questions are stored in `courses.features.overviewQuestions` (the only non-switch value there, helpers in `server/courses/overviewQuestions.js`; `mergeCourseFeatures` keeps it when switches change; the server log shows only their number). No migration: the route is server-only.
+- Grounding: the route reads only the caller's own entries for that course (no `learning_level` sent to the model). The model groups entries into topics (preferring course concept names) and must end every bullet with entry numbers; bullets without a valid reference to an entry of that topic are dropped, every entry belongs to one topic, and unassigned entries go to "Other". The index (topic × activity counts and dates) is computed from the entries, not by the model. Dates are shown next to every point.
+- Limits: at most 150 entries per overview (choose a shorter period otherwise), 10 overviews per user per hour, and the route counts towards the token budget of open-registration accounts (`AI_PATHS` in `server/account/tokenBudget.js`). The prompt marks entries and concept names as data, not instructions. Tests: `server/__tests__/learningOverview.test.js`, `learningOverviewRoute.test.js`, `src/lib/__tests__/learningOverviewDoc.test.ts`.
 
 ### Achievements
 - Earned, never clicked: choosing a higher level in `LearningLevelSelector` has no celebration. The celebration (`LevelUpCelebration`) plus an achievement only follow a positive, server-validated verdict on "Ready for a higher level?" in the chat (`readinessCheck: true` → `server/chat/readiness.js`). The tutor appends an invisible `[[LEAP_READINESS …]]` label that the server always strips. The server decides eligibility itself: level from the DB, a minimum amount of student input (only server-signed turns count, see `docs/decisions/privacy-en-data.md`), and the topic must be an approved course concept.

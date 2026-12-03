@@ -43,6 +43,7 @@ describe('rekenregels', () => {
   it('alleen AI-verzoeken (POST) vallen onder het budget; afronden en opslaan niet', () => {
     expect(isAiRequest('POST', '/api/chat')).toBe(true);
     expect(isAiRequest('POST', '/api/explain/improve/create')).toBe(true);
+    expect(isAiRequest('POST', '/api/journal/overview')).toBe(true);
     expect(isAiRequest('POST', '/api/projects/persona-chat?x=1')).toBe(true);
     expect(isAiRequest('GET', '/api/chat')).toBe(false);
     expect(isAiRequest('POST', '/api/projects/groups/g1/threads/t1/close')).toBe(false);

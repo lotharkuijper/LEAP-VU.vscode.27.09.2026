@@ -964,7 +964,9 @@ export function registerCourseRoutes(app) {
       const { error } = await supabaseAdmin.from('courses').update({ features: stored }).eq('id', courseId);
       if (error) return res.status(500).json({ error: error.message || 'Bijwerken mislukt' });
       courseFeaturesCache.delete(courseId);
-      console.log(`[courses/features] Cursus ${courseId} opgeslagen: ${JSON.stringify(stored)}`);
+      // Geen vrije tekst in het log: van de gespreksvragen alleen het aantal.
+      const { overviewQuestions: savedQuestions, ...savedSwitches } = stored;
+      console.log(`[courses/features] Cursus ${courseId} opgeslagen: ${JSON.stringify(savedSwitches)}${savedQuestions ? ` + ${savedQuestions.length} gespreksvraag/vragen` : ''}`);
       if ('attachments' in parsed.value
           && normalizeCourseFeatures(current.features).attachments !== parsed.value.attachments) {
         await logSettingChange({ courseId, setting: 'chat_attachments', value: { on: parsed.value.attachments }, changedBy: auth.user.id });

@@ -5,8 +5,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useActiveCourse } from '../../contexts/ActiveCourseContext';
 import { AdminHint } from '../../components/help/AdminHint';
 import { HelpTip } from '../../components/help/HelpTip';
-import { COURSE_FEATURES, EXPLAIN_PARTS, type CourseFeature, type CourseFeatures, type ExplainPart } from '../../lib/courseFeatures';
+import { COURSE_FEATURES, EXPLAIN_PARTS, type CourseFeature, type CourseFeatures, type ExplainPart, type OptInFeature } from '../../lib/courseFeatures';
 import { CourseAttachmentsSetting } from './CourseAttachmentsSetting';
+import { CourseLearningOverviewSetting } from './CourseLearningOverviewSetting';
 
 type TKey = Parameters<ReturnType<typeof useLanguage>['t']>[0];
 
@@ -38,14 +39,14 @@ export function CourseFeaturesAdminTab() {
   const tk = (k: string) => t(k as TKey);
   const { session } = useAuth();
   const { activeCourseId, activeCourse, courseFeatures, refreshActiveCourse } = useActiveCourse();
-  const [busy, setBusy] = useState<CourseFeature | ExplainPart | 'formulaEditor' | null>(null);
+  const [busy, setBusy] = useState<CourseFeature | ExplainPart | OptInFeature | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!activeCourseId) {
     return <div className="text-sm text-gray-500" data-testid="text-course-features-no-course">{t('courseFeatures.admin.noCourse')}</div>;
   }
 
-  const toggle = async (f: CourseFeature | ExplainPart | 'formulaEditor') => {
+  const toggle = async (f: CourseFeature | ExplainPart | OptInFeature) => {
     if (!session?.access_token) return;
     setBusy(f);
     setError(null);
@@ -180,6 +181,13 @@ export function CourseFeaturesAdminTab() {
           </button>
         </div>
       </div>
+
+      <CourseLearningOverviewSetting
+        on={courseFeatures.learningOverview}
+        journalOn={courseFeatures.journal}
+        busy={busy}
+        onToggle={() => toggle('learningOverview')}
+      />
 
       <CourseAttachmentsSetting
         courseId={activeCourseId}
