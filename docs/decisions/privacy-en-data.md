@@ -11,7 +11,7 @@ Why: students who know the teacher reads along ask different questions. Privacy 
   - who is in their own course(s);
   - who is in which project group within those courses (`/api/projects/:id/groups-overview`; names only).
 - No teacher access to:
-  - learning journals;
+  - learning journals (also not the learning overview: only the student makes and shares it, see `docs/decisions/leren-met-ai.md`);
   - quiz attempts, scores and answers;
   - "Ik leg uit" explanations;
   - project sessions;

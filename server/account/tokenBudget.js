@@ -37,6 +37,7 @@ const CACHE_MS = 30_000;
 const AI_PATHS = [
   /^\/api\/chat$/,
   /^\/api\/chat\/reflect$/,
+  /^\/api\/journal\/overview$/,
   /^\/api\/chat\/attachments\/extract$/,
   /^\/api\/explain\/(evaluate|improve\/create|improve\/evaluate|improve\/reflect)$/,
   /^\/api\/projects\/persona-chat$/,

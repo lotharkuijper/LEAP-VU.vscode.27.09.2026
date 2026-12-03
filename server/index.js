@@ -58,6 +58,7 @@ import { registerImageExercisePlayRoutes } from './imageExercises/playRoutes.js'
 import { registerConceptRoutes } from './concepts/routes.js';
 import { registerStudiecafe } from './studiecafe/routes.js';
 import { registerJournalRoutes } from './journal/routes.js';
+import { registerLearningOverviewRoutes } from './journal/learningOverviewRoutes.js';
 import { registerExplainRoutes } from './explain/routes.js';
 import { registerQuizRoutes } from './quiz/routes.js';
 import { registerQuizSessionRoutes } from './quiz/quizSessionRoutes.js';
@@ -151,6 +152,7 @@ registerConceptRoutes(app);
 registerStudiecafe(app);
 
 registerJournalRoutes(app);
+registerLearningOverviewRoutes(app);
 
 registerExplainRoutes(app);
 

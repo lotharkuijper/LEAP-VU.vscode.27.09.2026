@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "./AuthContext";
-import { normalizeCourseFeatures, type CourseFeatures } from "../lib/courseFeatures";
+import { normalizeCourseFeatures, overviewQuestionsFrom, type CourseFeatures } from "../lib/courseFeatures";
 
 interface ActiveCourseInfo {
   id: string;
@@ -19,6 +19,8 @@ interface ActiveCourseContextType {
   activeCourseUnavailable: boolean;
   // Onderdelen per cursus (courses.features): wat studenten mogen gebruiken.
   courseFeatures: CourseFeatures;
+  // Gespreksvragen van de docent bij het leeroverzicht (courses.features.overviewQuestions).
+  overviewQuestions: string[];
   // Docent van de actieve cursus of beheerder: ziet uitgezette onderdelen nog
   // (met "uit voor studenten") om voor te bereiden en te testen.
   isCourseStaff: boolean;
@@ -36,6 +38,7 @@ export function ActiveCourseProvider({ children }: { children: ReactNode }) {
   const [activeCourseRagFolderIds, setActiveCourseRagFolderIds] = useState<string[]>([]);
   const [activeCourseUnavailable, setActiveCourseUnavailable] = useState(false);
   const [courseFeatures, setCourseFeatures] = useState<CourseFeatures>(() => normalizeCourseFeatures(null));
+  const [overviewQuestions, setOverviewQuestions] = useState<string[]>([]);
   const [isCourseTeacher, setIsCourseTeacher] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -98,6 +101,7 @@ export function ActiveCourseProvider({ children }: { children: ReactNode }) {
           description: courseRes.data.description,
         });
         setCourseFeatures(normalizeCourseFeatures(courseRes.data.features));
+        setOverviewQuestions(overviewQuestionsFrom(courseRes.data.features));
         setActiveCourseUnavailable(false);
       } else if (courseRes.error?.code === "PGRST116") {
         // PGRST116 = 0 (of >1) rijen bij .single(): de cursus is voor deze
@@ -178,6 +182,7 @@ export function ActiveCourseProvider({ children }: { children: ReactNode }) {
         activeCourseRagFolderIds,
         activeCourseUnavailable,
         courseFeatures,
+        overviewQuestions,
         isCourseStaff: isAdmin || isCourseTeacher,
         setActiveCourse,
         refreshActiveCourse,
