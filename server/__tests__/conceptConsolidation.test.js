@@ -3,7 +3,7 @@ import { routeSource, functionSource } from './helpers/serverSource.js';
 import {
   buildDocumentWindows, conceptKey, mergeByKey, parseSynonymGroups, applySynonymGroups,
   selectConcepts, overlapPenalty, planSureMerges, mapLimit, WINDOW_CHARS, isUsableConceptName,
-  buildMergeSuggestions, buildDuplicateSuggestionPrompt,
+  buildMergeSuggestions, buildDuplicateSuggestionPrompt, capitalizeConceptName,
 } from '../concepts/conceptConsolidation.js';
 
 describe('buildDocumentWindows — de hele cursus wordt gelezen (regressie E&B1: 5% gezien)', () => {
@@ -168,6 +168,23 @@ describe('isUsableConceptName', () => {
   it('geen losse letters, symbolen of formules; wel afkortingen', () => {
     for (const bad of ['n', 'x', 'z', 't=0', 'z = 1.96', 'Σ']) expect(isUsableConceptName(bad)).toBe(false);
     for (const ok of ['RCT', 'OR', 'p-waarde', 'z-verdeling', '95% betrouwbaarheidsinterval']) expect(isUsableConceptName(ok)).toBe(true);
+  });
+});
+
+describe('capitalizeConceptName — begrippen met een hoofdletter', () => {
+  it('zet de eerste letter in hoofdletter', () => {
+    expect(capitalizeConceptName('standaardafwijking')).toBe('Standaardafwijking');
+    expect(capitalizeConceptName('  centrale limietstelling ')).toBe('Centrale limietstelling');
+    expect(capitalizeConceptName('épistémologie')).toBe('Épistémologie');
+    expect(capitalizeConceptName('ijking')).toBe('IJking');
+  });
+  it('laat bestaande hoofdletters, symbolen en vaste schrijfwijzen staan', () => {
+    for (const keep of ['Standaardafwijking', 'RCT', 't-toets', 'p-waarde', 'χ²-toets', 'α-fout', 'mRNA', 'pH-waarde', 'eHealth', '95% betrouwbaarheidsinterval', '']) {
+      expect(capitalizeConceptName(keep)).toBe(keep);
+    }
+  });
+  it('de extractie slaat namen met hoofdletter op', () => {
+    expect(functionSource('extractConceptsHandler')).toMatch(/capitalizeConceptName\(c\.name\)/);
   });
 });
 

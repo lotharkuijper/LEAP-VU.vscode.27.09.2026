@@ -92,6 +92,26 @@ export function isUsableConceptName(name) {
 }
 
 /**
+ * Pure: begripsnaam met een hoofdletter, zoals in een begrippenlijst
+ * ("standaardafwijking" → "Standaardafwijking", "ijking" → "IJking").
+ * Bewust NIET aangepast, omdat de kleine letter daar betekenis heeft:
+ * - een symbool vooraan ("t-toets", "p-waarde", "χ²-toets", "α-fout"):
+ *   T of P is een ander symbool;
+ * - een eerste woord met een hoofdletter verderop ("mRNA", "pH-waarde",
+ *   "eHealth"): die schrijfwijze ligt vast.
+ */
+export function capitalizeConceptName(name) {
+  const s = String(name ?? '').trim();
+  const chars = [...s];
+  const [a, b] = chars;
+  if (!a || !/\p{Ll}/u.test(a)) return s;
+  if (!b || !/\p{L}/u.test(b)) return s;
+  if (/\p{Lu}/u.test(s.split(/\s/)[0].slice(1))) return s;
+  if (a === 'i' && b === 'j') return `IJ${chars.slice(2).join('')}`;
+  return a.toUpperCase() + chars.slice(1).join('');
+}
+
+/**
  * Pure: kandidaten met dezelfde sleutel samenvoegen. De langste definitie
  * blijft; documenten en alternatieve namen worden verenigd.
  * Invoer: [{ name, definition, documentIds?: string[], aliases?: string[], ... }]
