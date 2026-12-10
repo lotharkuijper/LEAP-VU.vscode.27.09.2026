@@ -6,6 +6,7 @@ import {
   buildDuplicateSuggestionPrompt,
   buildMergeSuggestions,
   buildSynonymPrompt,
+  capitalizeConceptName,
   conceptKey,
   isUsableConceptName,
   mapLimit,
@@ -502,7 +503,9 @@ ${combinedText}`;
       .map((c) => {
         const conceptRole = normalizeConceptRole(c?.concept_role || c?.category || classifyConceptRole(c?.name, c?.definition));
         const difficulty = normalizeDifficulty(c?.difficulty) || classifyConceptDifficulty(c?.name, c?.definition);
-        return { ...c, concept_role: conceptRole, category: c?.category || conceptRole, difficulty };
+        // Begrippen staan in de lijst met een hoofdletter (capitalizeConceptName).
+        const name = typeof c?.name === 'string' ? capitalizeConceptName(c.name) : c?.name;
+        return { ...c, name, concept_role: conceptRole, category: c?.category || conceptRole, difficulty };
       })
       // Geen losse letters/symbolen of formules als begripsnaam.
       .filter((c) => c.name && c.definition && isUsableConceptName(c.name));
