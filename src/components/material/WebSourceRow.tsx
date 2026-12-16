@@ -4,7 +4,7 @@ import { useLanguage } from '../../i18n';
 import {
   changeWebSourcePurpose,
   deleteWebSource,
-  deleteCourseFile,
+  deleteCourseFiles,
   type CourseFile,
   type WebSource,
 } from '../../services/course-files.service';
@@ -126,7 +126,7 @@ export function WebSourceRow({
   const removePage = async (id: string) => {
     setBusy(true);
     try {
-      await deleteCourseFile(id);
+      await deleteCourseFiles(courseId, { docIds: [id], webSourceIds: [] }, '');
       setConfirmPage(null);
       onChanged();
     } catch (err) {

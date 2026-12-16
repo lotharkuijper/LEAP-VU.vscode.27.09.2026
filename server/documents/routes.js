@@ -1,4 +1,3 @@
-import { createClient } from '@supabase/supabase-js';
 import { registerCourseFilesRoutes } from './courseFiles.js';
 import {
   CONVERT_TO_PDF_EXT,
@@ -30,11 +29,8 @@ import {
 import { ensureCourseRagFolder, processRagDocumentById, storeRendition } from '../ingestion/pipeline.js';
 import {
   isStaffForCourse,
-  loadProfileRoleEmail,
-  profileCache,
   requireAuthUser,
   resolveAdminUser,
-  userCache,
   userHasCourseAccess,
 } from '../lib/auth.js';
 import {
@@ -45,7 +41,7 @@ import {
   openaiChatCompletion,
 } from '../lib/azureOpenai.js';
 import { webSourcesAvailable } from '../lib/schemaFlags.js';
-import { SUPABASE_ANON_KEY, SUPABASE_URL, SUPERUSER_EMAIL, pgPool, supabaseAdmin } from '../lib/supabase.js';
+import { SUPERUSER_EMAIL, pgPool, supabaseAdmin } from '../lib/supabase.js';
 import { getFileMimeType, parseOfficeAsync } from '../lib/uploads.js';
 import { createProjectDocumentFromBuffer } from '../projects/projectFiles.js';
 import { loadViewableDocument } from './viewableDocument.js';
@@ -616,79 +612,6 @@ export function registerDocumentRoutes(app) {
       return res.status(404).json({ error: 'Dit document heeft geen downloadbaar bestand.' });
     } catch (err) {
       return res.status(500).json({ error: err.message });
-    }
-  });
-
-  // DELETE /api/admin/documents/:documentId — document verwijderen
-  app.delete('/api/admin/documents/:documentId', async (req, res) => {
-    if (!supabaseAdmin) return res.status(503).json({ error: 'DB niet beschikbaar' });
-    const r = await resolveAdminUser(req);
-    if (r.error) return res.status(r.error.status).json(r.error.body);
-    const { documentId } = req.params;
-    try {
-      const { data: doc } = await supabaseAdmin.from('documents').select('file_path, bucket, folder_id').eq('id', documentId).maybeSingle();
-      if (!doc) return res.status(404).json({ error: 'Document niet gevonden' });
-      if (!(await resolveDocFolderAccess(r, doc.folder_id))) return res.status(403).json({ error: 'Geen toegang tot dit document' });
-      if (doc?.file_path && doc.bucket) {
-        await supabaseAdmin.storage.from(doc.bucket).remove([doc.file_path]);
-      }
-      const { error } = await supabaseAdmin.from('documents').delete().eq('id', documentId);
-      if (error) return res.status(500).json({ error: error.message });
-      return res.json({ ok: true });
-    } catch (err) {
-      return res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.post('/api/admin/record-doc-mutation', async (req, res) => {
-    if (!supabaseAdmin) {
-      return res.status(503).json({ error: 'Admin client not available — SUPABASE_SERVICE_ROLE_KEY missing' });
-    }
-
-    const authHeader = req.headers['authorization'];
-    if (!authHeader) return res.status(401).json({ error: 'Authorization header required' });
-
-    const { courseId } = req.body;
-    if (!courseId) return res.status(400).json({ error: 'courseId is required' });
-
-    try {
-      const callerClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-        global: { headers: { Authorization: authHeader } },
-        auth: { autoRefreshToken: false, persistSession: false },
-      });
-
-      const { data: { user }, error: userError } = await userCache.getUser(authHeader, () => callerClient.auth.getUser());
-      if (userError || !user) return res.status(401).json({ error: 'Not authenticated' });
-
-      const { data: profile } = await profileCache.get(user.id, loadProfileRoleEmail);
-
-      if (!(await isStaffForCourse(user, profile, courseId))) {
-        return res.status(403).json({ error: 'Geen docent-toegang tot deze cursus' });
-      }
-
-      const mutationKey = `__doc_mutation_${courseId}__`;
-      const content = JSON.stringify({ lastMutationAt: new Date().toISOString() });
-
-      const { data: existing } = await supabaseAdmin
-        .from('chatbot_prompts').select('id').eq('name', mutationKey).maybeSingle();
-
-      if (existing) {
-        const { error: updateErr } = await supabaseAdmin
-          .from('chatbot_prompts')
-          .update({ content, updated_at: new Date().toISOString() })
-          .eq('name', mutationKey);
-        if (updateErr) throw new Error(`DB update mislukt: ${updateErr.message}`);
-      } else {
-        const { error: insertErr } = await supabaseAdmin
-          .from('chatbot_prompts')
-          .insert({ name: mutationKey, content, is_active: false });
-        if (insertErr) throw new Error(`DB insert mislukt: ${insertErr.message}`);
-      }
-
-      return res.json({ success: true });
-    } catch (err) {
-      console.error('[record-doc-mutation] Error:', err.message);
-      return res.status(500).json({ error: err.message || 'Internal server error' });
     }
   });
 

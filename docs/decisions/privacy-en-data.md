@@ -37,6 +37,13 @@ Why: students who know the teacher reads along ask different questions. Privacy 
 - Teacher analytics average per student first (`perStudentAverage`, `server/analytics/aggregate.js`), so many attempts by one student cannot dominate.
 - Achievements are written only by the server (see `docs/decisions/leren-met-ai.md`).
 
+### Deleting a course leaves no traces (2026-12-16, product owner)
+- Only a LEAP admin deletes a course (`server/courses/courseRemoval.js`). Everything goes in one transaction: folders and files, concepts, projects, members, and also the students' chats, quiz attempts and journal entries of that course. The dialog shows the numbers first. Storage files are removed after the commit; a path still used by another document stays.
+- Tables with `course_id … ON DELETE SET NULL` (concepts, conversations, quiz_attempts, learning_journal_entries, projects) do not disappear by themselves and must be deleted in `purgeCourse`. Loose concepts also blocked deleting a second course with the same concept names (unique name without a course). `server/__tests__/courseCleanup.test.js` fails when a migration adds such a table and `purgeCourse` does not handle it. Prefer `ON DELETE CASCADE` for new tables.
+- Which folders belong to a course is decided by `ownedCourseFolderIds` (`server/courses/courseFolders.js`), through the assignments and not only the folder name; a folder that another course also uses stays, and so does a course folder that carries another course's name or holds its folders. When in doubt a folder stays.
+- Creating a course first clears what an older deletion left under the same name (`clearLeftoversOfName`). It only exists for courses deleted before 2026-12-16 and can go once those leftovers are cleaned up. A folder in use, or a folder someone made by hand that holds files, is never removed: the admin gets a message instead.
+- Admins clean up older leftovers in Beheer → Cursussen (`CourseLeftoversPanel`, `server/courses/courseLeftovers.js`): LEAP counts first, the admin chooses per kind. Only numbers are shown, plus folder and concept names. Journal entries without a course are only counted, never removed: a student may have written them outside a course. Concepts without a course marker are shared by all courses and are only counted too. Remove this panel once production is clean.
+
 ### Auth and profile cache
 - Every `callerClient.auth.getUser()` goes through `userCache.getUser(authHeader, …)`, and every `profiles.select('role, email')` by id goes through `profileCache.get(id, loadProfileRoleEmail)` (instances in `server/lib/auth.js`, cache in `server/lib/authCache.js`).
   - TTL is 30 s and never runs past the token's `exp`.

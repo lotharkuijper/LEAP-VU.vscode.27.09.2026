@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { registerCrossLingualRoute } from './crossLingual.js';
 import { EMBEDDINGS_RATE_LIMIT_MSG } from '../lib/embeddingsRetry.js';
+import { ragSettingsKey } from '../lib/keyValue.js';
 import {
   isCourseTeacher,
   isStaffAnywhere,
@@ -165,7 +166,7 @@ export function registerRagRoutes(app) {
         }
       }
 
-      const settingsKey = courseId ? `__rag_settings_${courseId}__` : '__rag_settings_global__';
+      const settingsKey = courseId ? ragSettingsKey(courseId) : '__rag_settings_global__';
 
       // Haal bestaande settings op en voeg samen om gedeeltelijke updates te steunen
       const { data: existingRow } = await supabaseAdmin
@@ -291,7 +292,7 @@ export function registerRagRoutes(app) {
       const isAllowed = await isStaffForCourse(user, profile, courseId);
       if (!isAllowed) return res.status(403).json({ error: 'Onvoldoende rechten' });
 
-      const settingsKey = `__rag_settings_${courseId}__`;
+      const settingsKey = ragSettingsKey(courseId);
       const { error: deleteErr } = await supabaseAdmin
         .from('chatbot_prompts')
         .delete()

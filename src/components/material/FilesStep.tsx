@@ -1,24 +1,29 @@
 import { useMemo, useRef, useState } from 'react';
-import { Upload, Loader2, Download, Trash2, ArrowRightLeft, X, Globe, AlertTriangle, EyeOff, RotateCcw, Video } from 'lucide-react';
+import { Upload, Loader2, Trash2, X, Globe, AlertTriangle, EyeOff, RotateCcw, Video } from 'lucide-react';
 import { useLanguage } from '../../i18n';
 import {
   uploadCourseFile,
   changePurpose,
-  reprocessFailedFiles,
+  reprocessFiles,
+  uploadNewVersion,
   deleteCourseFiles,
   downloadCourseFile,
-  deleteCourseFile,
   CourseFilesError,
   type CourseFile,
   type CourseProject,
+  type DeleteSelection,
   type Purpose,
   type WebSource,
 } from '../../services/course-files.service';
+import { findExisting, isRagFile } from '../../lib/courseFileRules';
 import { suggestPurpose } from '../../../server/rag/filePurpose.js';
 import { PURPOSE_ORDER, PURPOSE_STYLE, formatBytes } from './purposeUi';
 import { PurposePicker, type PurposeValue } from './PurposePicker';
 import { WebSourceRow } from './WebSourceRow';
 import { BulkDeleteDialog } from './BulkDeleteDialog';
+import { FileActions } from './FileActions';
+import { FileReadResult } from './FileReadResult';
+import { UploadDuplicates } from './UploadDuplicates';
 import { WebImportPanel } from '../WebImportPanel';
 import { YouTubeImportPanel } from './YouTubeImportPanel';
 import { isYouTubeUrl } from '../../../server/ingestion/youtubeImport.js';
@@ -52,6 +57,7 @@ export function FilesStep({
   webSources = [],
   onChanged,
   onGoToProjects,
+  onGoToConcepts,
 }: {
   courseId: string;
   files: CourseFile[];
@@ -59,6 +65,7 @@ export function FilesStep({
   webSources?: WebSource[];
   onChanged: () => void;
   onGoToProjects: () => void;
+  onGoToConcepts: () => void;
 }) {
   const { t } = useLanguage();
   const tk = (k: string, v?: Record<string, string>) => t(k as TKey, v);
@@ -71,7 +78,8 @@ export function FilesStep({
   const [moving, setMoving] = useState<CourseFile | null>(null);
   const [moveTo, setMoveTo] = useState<PurposeValue>({ purpose: 'course_material' });
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  // Bestanden die al in de cursus staan en die de docent er toch naast wil zetten.
+  const [keepBoth, setKeepBoth] = useState<Set<string>>(new Set());
   const [dragOver, setDragOver] = useState(false);
   const [addingWebsite, setAddingWebsite] = useState(false);
   const [addingVideo, setAddingVideo] = useState(false);
@@ -95,6 +103,10 @@ export function FilesStep({
     return err instanceof Error ? err.message : String(err);
   };
 
+  // Staat dit bestand er al? Dan is een upload standaard een nieuwe versie.
+  const existingFor = (file: File) => (target.purpose === 'project' ? undefined : findExisting(files, file.name, target.purpose));
+  const duplicates = [...new Set(queue.filter(existingFor).map((f) => f.name))];
+
   const addFiles = (list: FileList | File[]) => {
     const arr = [...queue, ...Array.from(list)];
     setQueue(arr);
@@ -108,9 +120,10 @@ export function FilesStep({
     setUploading(true);
     setNotice(null);
     // Vastleggen wat er geüpload wordt: de wachtrij mag intussen leeg of anders worden.
-    const files = [...queue];
+    const uploads = queue.map((file) => ({ file, replaces: keepBoth.has(file.name) ? undefined : existingFor(file) }));
     const tgt = { ...target };
     setQueue([]);
+    setKeepBoth(new Set());
     setSuggested(null);
     // Als achtergrondtaak: loopt door (en meldt zich in het takenvak) als je
     // intussen naar een ander deel van de app gaat. De browser doet het werk,
@@ -119,20 +132,21 @@ export function FilesStep({
       kind: 'upload',
       key: courseId,
       parallel: true,
-      title: t('tasks.upload.title', { n: String(files.length) }),
+      title: t('tasks.upload.title', { n: String(uploads.length) }),
       resultLink: '/admin?tab=material&step=files',
       run: async (ctx) => {
         const errors: string[] = [];
         let ok = 0;
         try {
-          for (const [i, file] of files.entries()) {
-            ctx.report({ done: i + 1, total: files.length, labelKey: 'tasks.upload.progress' });
+          for (const [i, { file, replaces }] of uploads.entries()) {
+            ctx.report({ done: i + 1, total: uploads.length, labelKey: 'tasks.upload.progress' });
             if ((tgt.purpose === 'course_material' || tgt.purpose === 'course_info') && file.size > MAX_RAG_BYTES) {
               errors.push(t('material.upload.failed', { name: file.name, error: '> 20 MB' }));
               continue;
             }
             try {
-              await uploadCourseFile(courseId, file, tgt);
+              if (replaces) await uploadNewVersion(courseId, replaces.id, file);
+              else await uploadCourseFile(courseId, file, tgt);
               ok++;
             } catch (err) {
               errors.push(t('material.upload.failed', { name: file.name, error: errorText(err) }));
@@ -177,11 +191,15 @@ export function FilesStep({
     }
   };
 
-  const doDelete = async (f: CourseFile) => {
+  const newVersion = async (f: CourseFile, chosen: File) => {
+    if (isRagFile(f) && chosen.size > MAX_RAG_BYTES) {
+      setNotice({ kind: 'error', text: t('material.upload.failed', { name: chosen.name, error: '> 20 MB' }) });
+      return;
+    }
     setBusyId(f.id);
     try {
-      await deleteCourseFile(f.id);
-      setConfirmDelete(null);
+      const r = await uploadNewVersion(courseId, f.id, chosen);
+      setNotice({ kind: 'ok', text: t(r.processing ? 'material.version.reading' : 'material.version.replaced', { name: f.title }) });
       onChanged();
     } catch (err) {
       setNotice({ kind: 'error', text: errorText(err) });
@@ -194,7 +212,8 @@ export function FilesStep({
   // met "alles selecteren" per soort. Zo veeg je ook een hele cursus leeg.
   const [selDocs, setSelDocs] = useState<Set<string>>(new Set());
   const [selSources, setSelSources] = useState<Set<string>>(new Set());
-  const [bulkOpen, setBulkOpen] = useState(false);
+  // Wat er in het bevestigingsvenster staat: de selectie, of één bestand.
+  const [deleting, setDeleting] = useState<DeleteSelection | null>(null);
   const presentDocs = new Set(files.filter(f => !f.webSourceId).map(f => f.id));
   const presentSources = new Set(webSources.map(w => w.id));
   const chosenDocs = [...selDocs].filter(id => presentDocs.has(id));
@@ -207,18 +226,20 @@ export function FilesStep({
   };
   const clearSelection = () => { setSelDocs(new Set()); setSelSources(new Set()); };
   const doBulkDelete = async (confirmName: string) => {
-    const sel = { docIds: chosenDocs, webSourceIds: chosenSources };
-    setBulkOpen(false);
+    if (!deleting) return;
+    const sel = deleting;
+    setDeleting(null);
     await startTask<{ kind: 'ok' | 'error'; text: string }>({
       kind: 'deleteFiles',
       key: courseId,
-      title: t('tasks.deleteFiles.title', { n: String(chosenCount) }),
+      title: t('tasks.deleteFiles.title', { n: String(sel.docIds.length + sel.webSourceIds.length) }),
       resultLink: '/admin?tab=material&step=files',
       run: async () => {
         try {
           const r = await deleteCourseFiles(courseId, sel, confirmName);
           const result = { kind: 'ok' as const, text: t('material.bulk.done', { n: String(r.deleted) }) };
-          clearSelection();
+          setSelDocs(s => toggleIn(s, sel.docIds, false));
+          setSelSources(s => toggleIn(s, sel.webSourceIds, false));
           setNotice(result);
           onChanged();
           return result;
@@ -234,12 +255,12 @@ export function FilesStep({
 
   // Mislukt inlezen (bv. door de snelheidslimiet bij een grote upload): opnieuw
   // in de wachtrij zetten. Het bestand zelf staat nog in LEAP.
-  const failedRag = files.filter(f => f.processing_status === 'failed' && !f.isWeb && (f.purpose === 'course_material' || f.purpose === 'course_info'));
+  const failedRag = files.filter(f => f.processing_status === 'failed' && !f.isWeb && isRagFile(f));
   const [retrying, setRetrying] = useState(false);
   const retry = async (docIds?: string[]) => {
     setRetrying(true);
     try {
-      const r = await reprocessFailedFiles(courseId, docIds);
+      const r = await reprocessFiles(courseId, docIds);
       setNotice({ kind: 'ok', text: t('material.files.retryQueued', { n: String(r.queued) }) });
       onChanged();
     } catch (err) {
@@ -254,19 +275,9 @@ export function FilesStep({
       return <span className="inline-flex items-center gap-1 text-xs text-sky-700"><Loader2 className="w-3 h-3 animate-spin" />{t('material.files.status.processing')}</span>;
     }
     if (f.processing_status === 'failed') {
-      const canRetry = failedRag.some(x => x.id === f.id);
-      return (
-        <span className="inline-flex flex-wrap items-center gap-2 text-xs text-red-700">
-          <span className="inline-flex items-center gap-1"><AlertTriangle className="w-3 h-3" />{t('material.files.status.failed')}</span>
-          {canRetry && (
-            <button type="button" onClick={() => retry([f.id])} disabled={retrying} className="inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-sky-700 hover:bg-sky-50 disabled:opacity-50" data-testid={`button-retry-file-${f.id}`}>
-              <RotateCcw className="w-3 h-3" />{t('material.files.retry')}
-            </button>
-          )}
-        </span>
-      );
+      return <span className="inline-flex items-center gap-1 text-xs text-red-700"><AlertTriangle className="w-3 h-3" />{t('material.files.status.failed')}</span>;
     }
-    if ((f.purpose === 'course_material' || f.purpose === 'course_info') && f.total_chunks) {
+    if (isRagFile(f) && f.total_chunks) {
       return <span className="text-xs text-gray-500">{t('material.files.chunks', { n: String(f.total_chunks) })}</span>;
     }
     return null;
@@ -338,6 +349,11 @@ export function FilesStep({
               <p className="text-sm font-medium text-gray-800 mb-2 flex items-center gap-1.5">{t('material.upload.purposeQuestion')}<HelpTip id="material.purposes" /></p>
               <PurposePicker value={target} onChange={setTarget} projects={projects} suggested={suggested} idPrefix="upload-purpose" />
             </div>
+            <UploadDuplicates
+              names={duplicates}
+              keepBoth={keepBoth}
+              onChange={(name, keep) => setKeepBoth((prev) => toggleIn(prev, [name], keep))}
+            />
             {(target.purpose === 'course_material' || target.purpose === 'course_info') && (
               <AdminHint variant="tip">{t('material.upload.ragTypesHint')}</AdminHint>
             )}
@@ -383,13 +399,13 @@ export function FilesStep({
         <div className="sticky top-16 z-20 flex flex-wrap items-center gap-3 rounded-xl border border-gray-300 bg-white px-4 py-2 shadow-sm" data-testid="bar-file-selection">
           <span className="min-w-0 text-sm font-medium text-gray-900">{t('material.bulk.selected', { n: String(chosenCount) })}</span>
           <button type="button" onClick={clearSelection} className="whitespace-nowrap text-sm text-gray-600 hover:underline" data-testid="button-clear-selection">{t('material.bulk.clear')}</button>
-          <button type="button" onClick={() => setBulkOpen(true)} className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700" data-testid="button-bulk-delete">
+          <button type="button" onClick={() => setDeleting({ docIds: chosenDocs, webSourceIds: chosenSources })} className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700" data-testid="button-bulk-delete">
             <Trash2 className="h-4 w-4" />{t('material.bulk.delete', { n: String(chosenCount) })}
           </button>
         </div>
       )}
-      {bulkOpen && (
-        <BulkDeleteDialog courseId={courseId} docIds={chosenDocs} webSourceIds={chosenSources} onCancel={() => setBulkOpen(false)} onConfirm={(name) => { void doBulkDelete(name); }} />
+      {deleting && (
+        <BulkDeleteDialog courseId={courseId} docIds={deleting.docIds} webSourceIds={deleting.webSourceIds} onCancel={() => setDeleting(null)} onConfirm={(name) => { void doBulkDelete(name); }} />
       )}
 
       {/* Bestanden per doel */}
@@ -489,33 +505,17 @@ export function FilesStep({
                         {statusBadge(f)}
                       </div>
                     </div>
-                    {confirmDelete === f.id ? (
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="text-red-700">{t('material.files.deleteConfirm', { name: f.title })}</span>
-                        <button type="button" onClick={() => doDelete(f)} disabled={busyId === f.id} className="px-2 py-1 rounded bg-red-600 text-white" data-testid={`button-confirm-delete-file-${f.id}`}>
-                          {busyId === f.id ? <Loader2 className="w-3 h-3 animate-spin" /> : t('material.files.delete')}
-                        </button>
-                        <button type="button" onClick={() => setConfirmDelete(null)} className="px-2 py-1 rounded bg-gray-200">{t('material.files.cancel')}</button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-1">
-                        <button type="button" onClick={() => openMove(f)} className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-lg border border-gray-200 hover:bg-gray-50" data-testid={`button-change-purpose-${f.id}`}>
-                          <ArrowRightLeft className="w-3.5 h-3.5" />{t('material.files.changePurpose')}
-                        </button>
-                        {!f.isWeb && (
-                          <Tooltip label={t('material.files.download')}>
-                            <button type="button" onClick={() => downloadCourseFile(f.id, f.filename || f.title).catch(err => setNotice({ kind: 'error', text: errorText(err) }))} className="p-1.5 rounded-lg hover:bg-gray-100">
-                              <Download className="w-4 h-4 text-gray-600" />
-                            </button>
-                          </Tooltip>
-                        )}
-                        <Tooltip label={t('material.files.delete')}>
-                          <button type="button" onClick={() => setConfirmDelete(f.id)} className="p-1.5 rounded-lg hover:bg-red-50" data-testid={`button-delete-file-${f.id}`}>
-                            <Trash2 className="w-4 h-4 text-red-600" />
-                          </button>
-                        </Tooltip>
-                      </div>
-                    )}
+                    <FileActions
+                      file={f}
+                      isRag={isRagFile(f)}
+                      busy={busyId === f.id || retrying}
+                      onNewVersion={(chosen) => void newVersion(f, chosen)}
+                      onMove={() => openMove(f)}
+                      onReread={() => void retry([f.id])}
+                      onDownload={() => downloadCourseFile(f.id, f.filename || f.title).catch(err => setNotice({ kind: 'error', text: errorText(err) }))}
+                      onDelete={() => setDeleting({ docIds: [f.id], webSourceIds: [] })}
+                    />
+                    <FileReadResult file={f} onGoToConcepts={onGoToConcepts} />
                   </li>
                 ))}
               </ul>

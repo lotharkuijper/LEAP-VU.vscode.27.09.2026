@@ -1,6 +1,7 @@
 import { purposeAllowsModule } from './filePurpose.js';
 import { AZURE_EMBEDDINGS_READY, OPENAI_EMBEDDINGS_URL, embeddingAuthHeaders } from '../lib/azureOpenai.js';
 import { supabaseAdmin } from '../lib/supabase.js';
+import { ragSettingsKey } from '../lib/keyValue.js';
 import { expandQuery } from './queryExpansion.js';
 
 export const RAG_MODULE_DEFAULTS = {
@@ -128,7 +129,7 @@ export async function searchChunksServerSide(queryText, threshold, matchCount, a
 export async function loadRagSettings(courseId) {
   if (!supabaseAdmin) return { ...RAG_MODULE_DEFAULTS, extraction: { ...RAG_EXTRACTION_DEFAULTS } };
   const keys = courseId
-    ? [`__rag_settings_${courseId}__`, '__rag_settings_global__']
+    ? [ragSettingsKey(courseId), '__rag_settings_global__']
     : ['__rag_settings_global__'];
   for (const key of keys) {
     const { data } = await supabaseAdmin

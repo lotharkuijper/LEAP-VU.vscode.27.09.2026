@@ -13,6 +13,8 @@ export interface CourseFile {
   created_at: string;
   processing_status: 'pending' | 'processing' | 'completed' | 'failed' | string;
   total_chunks: number | null;
+  /** Uitkomst van de laatste nieuwe versie of keer opnieuw inlezen (een dag bewaard). */
+  lastRead?: { kind: 'version' | 'reread'; ok: boolean; concepts: Array<{ id: string; name: string }> } | null;
   isWeb: boolean;
   /** Adres van een webpagina (alleen bij isWeb). */
   url?: string | null;
@@ -149,8 +151,8 @@ export const previewDeleteCourseFiles = (courseId: string, sel: DeleteSelection)
 export const deleteCourseFiles = (courseId: string, sel: DeleteSelection, confirmName: string) =>
   request<{ deleted: number; webSources: number }>(`/api/admin/course-files/${courseId}/delete`, { method: 'POST', body: JSON.stringify({ ...sel, confirmName }) });
 
-/** Mislukt ingelezen leerstof opnieuw in de wachtrij; zonder docIds alle mislukte van de cursus. */
-export const reprocessFailedFiles = (courseId: string, docIds?: string[]) =>
+/** Leerstof opnieuw inlezen; zonder docIds alle mislukte bestanden van de cursus. */
+export const reprocessFiles = (courseId: string, docIds?: string[]) =>
   request<{ queued: number }>(`/api/admin/course-files/${courseId}/reprocess`, {
     method: 'POST',
     body: JSON.stringify(docIds ? { docIds } : {}),
@@ -230,6 +232,14 @@ export async function uploadCourseFile(
   );
 }
 
+/** Vervang een bestand; doel, plek in de leerlijn en koppelingen blijven. */
+export async function uploadNewVersion(courseId: string, docId: string, file: File) {
+  return request<{ documentId: string; processing: boolean }>(`/api/admin/course-files/${courseId}/documents/${docId}/version`, {
+    method: 'POST',
+    body: JSON.stringify({ filename: file.name, mimeType: file.type || undefined, data: await fileToBase64(file) }),
+  });
+}
+
 export async function updateProjectDocument(projectId: string, docId: string, patch: { material_kind?: MaterialKind | null; is_visible_to_students?: boolean }) {
   return request<{ document: unknown }>(`/api/projects/${projectId}/documents/${docId}`, {
     method: 'PATCH',
@@ -254,9 +264,14 @@ export async function downloadCourseFile(docId: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-export async function deleteCourseFile(docId: string) {
-  return request<unknown>(`/api/admin/documents/${docId}`, { method: 'DELETE' });
-}
+// ── Opnieuw beginnen: al het materiaal en alle begrippen weg (server/courses/courseReset.js) ──
+export interface ResetPreview { courseName: string; files: number; webSources: number; webPages: number; concepts: number; units: number }
+
+export const fetchResetPreview = (courseId: string) =>
+  request<ResetPreview>(`/api/admin/course-files/${courseId}/reset-preview`);
+
+export const resetCourseMaterial = (courseId: string, confirmName: string) =>
+  request<{ ok: true }>(`/api/admin/course-files/${courseId}/reset`, { method: 'POST', body: JSON.stringify({ confirmName }) });
 
 // ── Leerlijn: volgorde van de stof (server/courses/courseUnits.js) ──────────────────
 export interface LeerlijnUnit { id: string; title: string; position: number }
