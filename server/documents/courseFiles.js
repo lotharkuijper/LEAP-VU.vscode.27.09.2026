@@ -27,9 +27,10 @@ import {
   MATERIAL_KINDS,
 } from '../rag/filePurpose.js';
 import { computeTeacherFolderScope } from '../rag/documentScope.js';
-import { createProcessingQueue } from '../ingestion/processingQueue.js';
 import { EMBEDDINGS_RATE_LIMIT_MSG } from '../lib/embeddingsRetry.js';
 import { conceptRegenKey, docMutationKey, writeKeyValue } from '../lib/keyValue.js';
+import { createDocumentReader } from './documentReader.js';
+import { removeStorageObjects, storageObjectsOf } from './documentStorage.js';
 
 /**
  * Meerdere bestanden tegelijk verwijderen (2026-10-18). Vanaf dit aantal moet de
@@ -43,18 +44,20 @@ export function courseNameMatches(typed, name) {
   return !!norm(name) && norm(typed) === norm(name);
 }
 
+const FILE_BUSY_MSG = 'Dit bestand wordt nu ingelezen. Probeer het zo opnieuw.';
+
 /** Tijdelijke fout van de embeddings-dienst (snelheidslimiet): later opnieuw proberen. */
-export function isRateLimitError(err) {
+function isRateLimitError(err) {
   return !!(err && (err.isRateLimit || err.status === 429 || err.message === EMBEDDINGS_RATE_LIMIT_MSG));
 }
 
-export const PURPOSE_FOLDERS = {
+const PURPOSE_FOLDERS = {
   shared: { name: 'Gedeeld met studenten', marker: 'purpose:shared', studentView: true },
   teacher_only: { name: 'Alleen docenten', marker: 'purpose:teacher_only', studentView: false },
 };
 
 // Bestandstypen die de RAG-pijplijn kan verwerken tot tekstfragmenten.
-export const RAG_PROCESSABLE_EXT = new Set(['pdf', 'docx', 'pptx', 'txt', 'md']);
+const RAG_PROCESSABLE_EXT = new Set(['pdf', 'docx', 'pptx', 'txt', 'md']);
 
 const extOf = (doc) => String(doc?.file_type || doc?.filename?.split('.').pop() || '').toLowerCase().replace(/^\./, '');
 const safeName = (n) => String(n || 'bestand').replace(/[^a-zA-Z0-9._\- ]/g, '_');
@@ -86,7 +89,7 @@ export const WEB_SOURCE_PURPOSES = ['course_material', 'course_info'];
 
 // Na zoveel dagen zonder ophaling meldt "Klaar voor studenten" dat een site
 // mogelijk verouderd is.
-export const WEB_SOURCE_STALE_DAYS = 120;
+const WEB_SOURCE_STALE_DAYS = 120;
 
 /**
  * Pure: vat de per-pagina-resultaten van een web-import samen voor
@@ -266,38 +269,21 @@ export function registerCourseFilesRoutes(app, deps) {
     throw new Error('Bestandsinhoud niet gevonden');
   }
 
-  async function removeStorageObject(doc) {
-    if (!doc.bucket || !doc.file_path || doc.file_type === 'web') return;
-    const { error } = await supabaseAdmin.storage.from(doc.bucket).remove([doc.file_path]);
-    if (error) console.warn(`[course-files] oude opslag niet verwijderd (${doc.bucket}/${doc.file_path}):`, error.message);
-  }
+  const removeStoredFiles = (docs) => removeStorageObjects({ supabaseAdmin, pgPool }, storageObjectsOf(docs));
 
   async function dropChunksAndEvidence(docId) {
     await supabaseAdmin.from('concept_evidence').delete().eq('document_id', docId);
     await supabaseAdmin.from('document_chunks').delete().eq('document_id', docId);
   }
 
-  // Eén wachtrij voor alle uploads: hoogstens een paar documenten tegelijk,
-  // zodat een grote upload de snelheidslimiet van Azure niet overschrijdt
-  // (server/ingestion/processingQueue.js).
-  const processingQueue = createProcessingQueue({
-    run: (docId) => processRagDocumentById(docId, 'nl'),
-    concurrency: 2,
+  // Alle inleeswerk loopt door één rij (server/documents/documentReader.js).
+  const reader = createDocumentReader({
+    supabaseAdmin,
+    pgPool,
+    processRagDocumentById,
+    recordDocMutation: (courseId) => markDocsChanged(courseId),
     isRetryable: isRateLimitError,
-    onRetry: async (docId, _err, attempt) => {
-      console.warn(`[course-files] snelheidslimiet bij doc=${docId}; later opnieuw (poging ${attempt})`);
-      // De verwerking zet bij een fout zelf 'failed'; het document wacht nog.
-      await supabaseAdmin.from('documents').update({ processing_status: 'processing' }).eq('id', docId);
-    },
-    onGiveUp: async (docId, err) => {
-      console.error(`[course-files] verwerking mislukt voor doc=${docId}:`, err?.message || err);
-      await supabaseAdmin.from('documents').update({ processing_status: 'failed' }).eq('id', docId);
-    },
   });
-
-  function startProcessing(docId) {
-    processingQueue.enqueue(docId);
-  }
 
   async function loadDoc(docId) {
     const { data } = await supabaseAdmin.from('documents')
@@ -310,10 +296,28 @@ export function registerCourseFilesRoutes(app, deps) {
    * Voer een doelwijziging uit (incl. verplaatsen van bytes). Gooit {status, code, message}.
    * Volgorde: nieuwe kopie eerst, dan DB bijwerken, dan oude kopie opruimen.
    */
-  async function applyPurpose({ courseId, doc, folder, to, projectId, materialKind, userId }) {
-    const from = effectivePurpose(doc, folder);
-    const plan = planPurposeChange({ from, to, isWeb: doc.file_type === 'web', ext: extOf(doc) });
+  async function applyPurpose({ doc, folder, to, ...rest }) {
+    const planFor = (d) => planPurposeChange({ from: effectivePurpose(d, folder), to, isWeb: d.file_type === 'web', ext: extOf(d) });
+    const plan = planFor(doc);
     if (!plan.ok) throw { status: 400, code: plan.error, message: plan.error };
+    // Alleen een ander label: het bestand zelf blijft waar het is.
+    if (['noop', 'relabel'].includes(plan.kind)) return changePurpose({ doc, to, plan, ...rest });
+    const release = reader.hold(doc.id);
+    if (!release) throw { status: 409, code: 'fileBusy', message: FILE_BUSY_MSG };
+    let result;
+    try {
+      const fresh = await loadDoc(doc.id);
+      const changed = !fresh || fresh.folder_id !== doc.folder_id;
+      if (changed) throw { status: 409, code: 'fileBusy', message: FILE_BUSY_MSG };
+      result = await changePurpose({ doc: fresh, to, plan: planFor(fresh), ...rest });
+    } finally {
+      release();
+    }
+    if (result.reprocessing) reader.enqueue(doc.id);
+    return result;
+  }
+
+  async function changePurpose({ courseId, doc, to, plan, projectId, materialKind, userId }) {
     const now = new Date().toISOString();
 
     if (plan.kind === 'noop') {
@@ -340,7 +344,7 @@ export function registerCourseFilesRoutes(app, deps) {
         materialKind: MATERIAL_KINDS.includes(materialKind) ? materialKind : undefined,
       });
       await supabaseAdmin.from('documents').delete().eq('id', doc.id); // chunks/evidence cascaden
-      await removeStorageObject(doc);
+      await removeStoredFiles([doc]);
       if (plan.docChanged) await markDocsChanged(courseId);
       return { purpose: 'project', projectDocument: created.document };
     }
@@ -360,8 +364,7 @@ export function registerCourseFilesRoutes(app, deps) {
          WHERE id=$1`,
         [doc.id, folderId, path, to],
       );
-      await removeStorageObject(doc);
-      startProcessing(doc.id);
+      await removeStoredFiles([doc]);
       await markDocsChanged(courseId);
       return { purpose: to, reprocessing: true };
     }
@@ -388,7 +391,7 @@ export function registerCourseFilesRoutes(app, deps) {
         [doc.id, folderId, bytes],
       );
     }
-    await removeStorageObject(doc);
+    await removeStoredFiles([doc]);
     if (plan.docChanged) await markDocsChanged(courseId);
     return { purpose: to };
   }
@@ -448,6 +451,7 @@ export function registerCourseFilesRoutes(app, deps) {
         created_at: d.created_at,
         processing_status: d.processing_status,
         total_chunks: d.total_chunks,
+        lastRead: reader.resultOf(d.id, courseId),
         isWeb: d.file_type === 'web',
         url: d.file_type === 'web' ? d.file_path || null : null,
         webSourceId: d.web_source_id || null,
@@ -535,7 +539,7 @@ export function registerCourseFilesRoutes(app, deps) {
       const docId = inserted.rows[0]?.id;
       if (!docId) return res.status(500).json({ error: 'Kon bestand niet registreren' });
       if (isRagPurpose(purpose)) {
-        startProcessing(docId);
+        reader.enqueue(docId);
         await markDocsChanged(courseId);
       }
       return res.json({ purpose, documentId: docId, processing: isRagPurpose(purpose) });
@@ -582,8 +586,8 @@ export function registerCourseFilesRoutes(app, deps) {
 
   // ── Meerdere bestanden tegelijk verwijderen ─────────────────────────────────
   // Body { docIds?: string[], webSourceIds?: string[] }. Alleen wat binnen deze
-  // cursus valt, telt mee; de rest wordt stil genegeerd. Websites gaan als
-  // geheel (met al hun pagina's). Begrippen blijven staan: die beheert de
+  // cursus valt, telt mee; de rest wordt stil genegeerd. Een website gaat als
+  // geheel (webSourceIds), een losse pagina ervan kan ook (docIds). Begrippen blijven staan: die beheert de
   // docent in stap 3 (de voorvertoning zegt hoeveel hun bewijs verliezen).
   async function resolveBulkSelection(courseId, body) {
     const scope = await courseScope(courseId);
@@ -592,10 +596,10 @@ export function registerCourseFilesRoutes(app, deps) {
     const docs = [];
     for (let i = 0; i < docIds.length; i += 200) {
       const { data, error } = await supabaseAdmin.from('documents')
-        .select('id, folder_id, file_path, bucket, file_type, web_source_id, total_chunks')
+        .select('id, folder_id, filename, file_path, bucket, file_type, total_chunks')
         .in('id', docIds.slice(i, i + 200));
       if (error) throw new Error(error.message);
-      docs.push(...(data || []).filter((d) => scope.ids.has(d.folder_id) && !d.web_source_id));
+      docs.push(...(data || []).filter((d) => scope.ids.has(d.folder_id)));
     }
     const sources = [];
     if (sourceIds.length && webSourcesReady()) {
@@ -604,8 +608,9 @@ export function registerCourseFilesRoutes(app, deps) {
         if (found) sources.push(found);
       }
     }
-    const allIds = [...docs.map((d) => d.id), ...sources.flatMap((s) => s.pages.map((p) => p.id))];
-    return { docs, sources, allIds };
+    const pageIds = new Set(sources.flatMap((s) => s.pages.map((p) => p.id)));
+    const loose = docs.filter((d) => !pageIds.has(d.id));
+    return { docs: loose, sources, allIds: [...loose.map((d) => d.id), ...pageIds] };
   }
 
   async function conceptsLosingEvidence(courseId, docIds) {
@@ -659,20 +664,6 @@ export function registerCourseFilesRoutes(app, deps) {
       if (bulkDeleteNeedsName(sel.allIds.length) && !courseNameMatches(req.body?.confirmName, await courseName(courseId))) {
         return res.status(400).json({ error: 'Typ de naam van de cursus om te bevestigen', code: 'confirmNameMismatch' });
       }
-      // Opslag eerst (per bucket), dan bewijs, fragmenten en de rijen zelf.
-      const byBucket = new Map();
-      for (const d of sel.docs) {
-        if (d.bucket && d.file_path && d.file_type !== 'web') {
-          if (!byBucket.has(d.bucket)) byBucket.set(d.bucket, []);
-          byBucket.get(d.bucket).push(d.file_path);
-        }
-      }
-      for (const [bucket, paths] of byBucket) {
-        for (let i = 0; i < paths.length; i += 100) {
-          const { error } = await supabaseAdmin.storage.from(bucket).remove(paths.slice(i, i + 100));
-          if (error) console.warn(`[course-files] opslag niet (helemaal) verwijderd in ${bucket}:`, error.message);
-        }
-      }
       for (let i = 0; i < sel.allIds.length; i += 100) {
         const part = sel.allIds.slice(i, i + 100);
         await supabaseAdmin.from('concept_evidence').delete().in('document_id', part);
@@ -684,6 +675,7 @@ export function registerCourseFilesRoutes(app, deps) {
         const { error } = await supabaseAdmin.from('web_sources').delete().eq('id', s.src.id);
         if (error) throw new Error(error.message);
       }
+      await removeStoredFiles(sel.docs);
       await markDocsChanged(courseId);
       console.log(`[course-files] ${auth.user.id} verwijderde ${sel.allIds.length} bestanden en ${sel.sources.length} websites uit cursus ${courseId}`);
       return res.json({ deleted: sel.allIds.length, webSources: sel.sources.length });
@@ -692,33 +684,102 @@ export function registerCourseFilesRoutes(app, deps) {
     }
   });
 
-  // ── POST: mislukte bestanden opnieuw inlezen ───────────────────────────────
-  // Body { docIds?: string[] }: zonder lijst alle mislukte leerstof van deze
-  // cursus. Alleen leerstof/cursusinformatie; het bestand zelf staat nog in LEAP.
+  // ── POST: bestanden opnieuw inlezen ────────────────────────────────────────
+  // Body { docIds?: string[] }: precies deze bestanden, of zonder lijst alle
+  // mislukte van deze cursus. Alleen leerstof/cursusinformatie; het bestand zelf
+  // staat nog in LEAP. De oude tekst blijft bruikbaar tot de nieuwe klaar is.
   app.post('/api/admin/course-files/:courseId/reprocess', async (req, res) => {
     const auth = await requireStaff(req, res);
     if (!auth) return;
     const { courseId } = req.params;
+    const holds = [];
     try {
       const scope = await courseScope(courseId);
       const wanted = Array.isArray(req.body?.docIds) ? new Set(req.body.docIds.map(String)) : null;
       const { data: docs, error } = await supabaseAdmin.from('documents')
         .select('id, folder_id, purpose, processing_status, file_type')
-        .in('folder_id', [...scope.ids])
-        .eq('processing_status', 'failed');
+        .in('folder_id', [...scope.ids]);
       if (error) throw new Error(error.message);
       const ids = (docs || [])
         .filter((d) => d.file_type !== 'web' && isRagPurpose(effectivePurpose(d, scope.byId.get(d.folder_id))))
-        .filter((d) => !wanted || wanted.has(d.id))
-        .map((d) => d.id);
-      if (ids.length) {
-        const { error: uErr } = await supabaseAdmin.from('documents').update({ processing_status: 'processing' }).in('id', ids);
+        .filter((d) => (wanted ? wanted.has(d.id) : d.processing_status === 'failed'))
+        .map((d) => d.id)
+        .filter((id) => {
+          const release = reader.hold(id);
+          if (release) holds.push(release);
+          return !!release;
+        });
+      for (let i = 0; i < ids.length; i += 100) {
+        const { error: uErr } = await supabaseAdmin.from('documents').update({ processing_status: 'processing' }).in('id', ids.slice(i, i + 100));
         if (uErr) throw new Error(uErr.message);
       }
-      for (const id of ids) processingQueue.enqueue(id);
+      for (const release of holds.splice(0)) release();
+      for (const id of ids) reader.enqueue(id);
       return res.json({ queued: ids.length });
     } catch (err) {
       return res.status(500).json({ error: err?.message || String(err) });
+    } finally {
+      for (const release of holds) release();
+    }
+  });
+
+  // ── POST: een bestand vervangen door een nieuwe versie ─────────────────────
+  // Body { filename, mimeType?, data }. Het document houdt zijn id, doel, plek in
+  // de leerlijn en koppelingen. Leerstof wisselt pas als de nieuwe versie goed is
+  // ingelezen (documentReader.js); de andere doelen wisselen meteen.
+  app.post('/api/admin/course-files/:courseId/documents/:docId/version', async (req, res) => {
+    const auth = await requireStaff(req, res);
+    if (!auth) return;
+    const { courseId, docId } = req.params;
+    const { filename, mimeType, data: base64Data } = req.body || {};
+    if (!filename || !base64Data) return res.status(400).json({ error: 'filename en data zijn verplicht' });
+    const release = reader.hold(docId);
+    if (!release) return res.status(409).json({ error: FILE_BUSY_MSG, code: 'fileBusy' });
+    try {
+      const found = await checkedDoc(courseId, docId);
+      if (!found) return res.status(404).json({ error: 'Bestand niet gevonden in deze cursus' });
+      const { doc, folder } = found;
+      const { data: projectRefs } = await supabaseAdmin.from('project_documents').select('id').eq('document_ref_id', docId).limit(1);
+      const purpose = effectivePurpose(doc, folder);
+      const teacherOnly = purpose === 'teacher_only';
+      if (doc.file_type === 'web' || (projectRefs || []).length || (!teacherOnly && !doc.file_path)) {
+        return res.status(400).json({ error: 'Van dit bestand kun je hier geen nieuwe versie uploaden', code: 'noVersion' });
+      }
+      const rag = isRagPurpose(purpose);
+      const ext = String(filename.split('.').pop() || '').toLowerCase();
+      if (rag && !RAG_PROCESSABLE_EXT.has(ext)) {
+        return res.status(400).json({ error: 'Dit bestandstype kan niet als leerstof of cursusinformatie worden verwerkt (pdf, docx, pptx, txt).', code: 'notProcessable' });
+      }
+
+      const buffer = Buffer.from(base64Data, 'base64');
+      const mime = mimeType || getFileMimeType(ext);
+      const file = {
+        filename,
+        // Een zelfgekozen titel blijft; een titel die de bestandsnaam was, gaat mee.
+        title: !doc.title || doc.title === doc.filename ? filename : doc.title,
+        file_path: '', file_type: ext, file_size: buffer.length, mime_type: mime,
+      };
+      if (teacherOnly) {
+        // De inhoud staat in de database, niet in de open opslag.
+        await reader.replaceFile({ oldDoc: doc, file, bytes: buffer });
+        return res.json({ documentId: docId, processing: false });
+      }
+      file.file_path = `${doc.folder_id}/${Date.now()}_${safeName(filename)}`;
+      const { error: upErr } = await supabaseAdmin.storage.from(doc.bucket).upload(file.file_path, buffer, { contentType: mime, upsert: false });
+      if (upErr) return res.status(500).json({ error: `Opslaan mislukt: ${upErr.message}` });
+      if (!rag) {
+        await reader.replaceFile({ oldDoc: doc, file });
+        return res.json({ documentId: docId, processing: false });
+      }
+      // Vóór het inlezen, zodat deze status de uitkomst niet kan overschrijven.
+      await supabaseAdmin.from('documents').update({ processing_status: 'processing' }).eq('id', docId);
+      release();
+      reader.enqueueVersion({ oldDoc: doc, file, courseId });
+      return res.json({ documentId: docId, processing: true });
+    } catch (err) {
+      return res.status(500).json({ error: err?.message || String(err) });
+    } finally {
+      release();
     }
   });
 

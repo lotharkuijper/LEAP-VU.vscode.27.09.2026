@@ -125,7 +125,7 @@ async function semanticChunkDeck(slides, openaiKey, lang = 'nl') {
 // een Error met optionele `.status` voor de HTTP-respons van de caller.
 // Thin wrapper: de kernlogica leeft in ./ragProcessing.js (testbaar via
 // dependency injection). Hier injecteren we de echte server-afhankelijkheden.
-export async function processPptxCore(doc, openaiKey, lang = 'nl') {
+async function processPptxCore(doc, openaiKey, lang = 'nl') {
   const result = await processPptxCoreImpl(doc, openaiKey, lang, {
     supabaseAdmin,
     pgPool,
@@ -152,6 +152,14 @@ export async function storeRendition(doc, pdfBuffer) {
   const { error } = await supabaseAdmin.storage.from(bucket)
     .upload(renditionPath, pdfBuffer, { contentType: 'application/pdf', upsert: true });
   if (error) throw new Error(`opslaan mislukt: ${error.message}`);
+  // Het omzetten duurt soms lang. Is het bestand intussen verwijderd, vervangen of
+  // alleen voor docenten, dan mag deze pdf niet in de open opslag blijven.
+  const { data: now, error: checkErr } = await supabaseAdmin.from('documents').select('bucket, file_path').eq('id', doc.id).maybeSingle();
+  const current = !checkErr && now && (now.bucket || 'rag_sources') === bucket && [doc.file_path, doc.previous_path].includes(now.file_path);
+  if (!current) {
+    await supabaseAdmin.storage.from(bucket).remove([renditionPath]);
+    throw new Error('het document gebruikt dit bestand niet meer');
+  }
   return renditionPath;
 }
 
@@ -191,7 +199,7 @@ function processPlainRagDocument(doc, openaiKey) {
 // De PDF die hier voor de paginanummers wordt gemaakt, bewaren we meteen als
 // weergaveversie: zo opent de viewer de bron direct, zonder dat LibreOffice op
 // het moment van bekijken nodig is.
-export function processDocxCore(doc, openaiKey) {
+function processDocxCore(doc, openaiKey) {
   return processDocxCoreImpl(doc, openaiKey, {
     supabaseAdmin,
     pgPool,
@@ -212,9 +220,11 @@ export function processDocxCore(doc, openaiKey) {
 // Dispatcher: verwerkt een RAG-document op basis van het bestandstype. Wordt
 // gebruikt door de admin-folder-upload-route zodat elk geüpload RAG-bestand
 // automatisch chunks + embeddings krijgt en niet op 'pending' blijft hangen.
-export async function processRagDocumentById(documentId, lang = 'nl') {
+// `file`: lees dit bestand in plaats van het huidige (nieuwe versie, documentReader.js);
+// de documentrij zelf verandert dan nog niet van bestand.
+export async function processRagDocumentById(documentId, lang = 'nl', file = null) {
   if (!AZURE_EMBEDDINGS_READY) throw new Error(EMBEDDINGS_NOT_CONFIGURED_MSG);
-  const { data: doc, error: docErr } = await supabaseAdmin
+  const { data: row, error: docErr } = await supabaseAdmin
     .from('documents')
     .select('id, title, filename, file_path, bucket, mime_type, file_type, folder_id')
     .eq('id', documentId)
@@ -223,7 +233,8 @@ export async function processRagDocumentById(documentId, lang = 'nl') {
   // NIET als "document niet gevonden" behandelen: anders markeren we een bestaand
   // document onterecht als 'failed' of embedden we onnodig opnieuw. Surface de fout.
   if (docErr) throw new Error(`Kon document niet opzoeken: ${docErr.message}`);
-  if (!doc) throw new Error('Document niet gevonden');
+  if (!row) throw new Error('Document niet gevonden');
+  const doc = file ? { ...row, ...file, previous_path: row.file_path } : row;
   const ext = (doc.file_type || '').toLowerCase().replace(/^\./, '');
   if (ext === 'pptx') return processPptxCore(doc, null, lang);
   if (DOCX_PAGED_EXT.has(ext)) return processDocxCore(doc, null);

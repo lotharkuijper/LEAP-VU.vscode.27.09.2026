@@ -49,6 +49,19 @@ LEAP is built around course document ingestion, RAG chunking, concept extraction
 - Office files should be converted to readable plain text; never write `[object Object]` into stored chunks.
 - For ingestion and chunking fixes, add a reproduction/regression test.
 
+### Replacing a file and reading it again (2026-12-16, product owner)
+- "Nieuwe versie" (step 1) replaces a file and keeps the document id, so its purpose, place in the leerlijn and links stay. Uploading a file with the same name and purpose asks: replace (default) or keep both. Not for websites (they have their own refresh) or project files.
+- The document row points to the new file in the same transaction that stores the new chunks (`server/documents/documentReader.js`), so text and file always match. Anything that changes a document's file first reserves it (`reader.hold`) and then loads the row. If reading fails, the old version stays in use and the teacher is told.
+- After every read, concept evidence moves to the matching new passage (`server/concepts/evidenceRelink.js`). If the passage is gone, that evidence is removed: LEAP never cites text that is no longer in the file. The teacher sees which concepts to check; concepts themselves are never deleted or hidden automatically.
+- One set of actions per file, in step 1 (`FileActions`): new version, change purpose, read again, download, delete. Step 2 (`ProcessingStep`) only shows whether reading went well and reads again. Both use the same routes and the one queue; deleting one file or many is the same route and shows the consequences first.
+- Outcomes of reading live in memory (one replica) for a day. After a restart during reading, the old version is still in use.
+
+### Starting over with the course material (2026-12-16, product owner)
+- A teacher of the course can clear the material at the bottom of step 1 (`ResetMaterialPanel`, `server/courses/courseReset.js`), after typing the course name; the server checks the name too.
+- Deleted: files and websites, the leerlijn, concepts with evidence and quiz sources, the RAG settings and source mix of the course. Kept: members, projects and their files, image exercises, Studiecafé, course info text, tutor instructions, and the students' chats, quiz results and journals.
+- Student explanations hang on a concept (`ON DELETE CASCADE`) and disappear too. The dialog always says so in a fixed sentence and never shows whether or how many there are (privacy).
+- Refused (409) while a concept search runs for the course: it would store old concepts afterwards.
+
 ### YouTube video as a source (2026-11-18, test phase)
 - A teacher adds a video with its link plus the transcript pasted from YouTube's "Show transcript" panel (SRT/WebVTT also work). `POST /api/admin/import-youtube` in `server/ingestion/youtubeRoutes.js`; pure helpers in `server/ingestion/youtubeImport.js`. Only a teacher of the course or an admin, only purpose course_material or course_info.
 - LEAP fetches nothing from YouTube except the title via oEmbed: downloading captions or frames breaks YouTube's terms and is blocked from Azure. Use only videos whose maker gave permission or that carry an open licence.

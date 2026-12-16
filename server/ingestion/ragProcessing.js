@@ -58,7 +58,9 @@ const INSERT_BATCH = 100;
 // blijven de oude chunks staan (status wordt door de aanroeper op 'failed' gezet).
 // Zonder `pgPool` (testomgeving) valt de functie terug op het oude supabase-pad,
 // maar zet de status pas op 'completed' nádat de insert is geslaagd.
-async function persistChunksAtomic({ documentId, rows, deps }) {
+// `beforeCommit(client)` hoort bij dezelfde transactie (nieuwe versie: het document
+// wijst dan precies tegelijk naar het nieuwe bestand, zie documentReader.js).
+async function persistChunksAtomic({ documentId, rows, beforeCommit, deps }) {
   const { supabaseAdmin, pgPool } = deps;
 
   if (pgPool) {
@@ -90,6 +92,7 @@ async function persistChunksAtomic({ documentId, rows, deps }) {
         "UPDATE documents SET processing_status = 'completed', total_chunks = $2 WHERE id = $1",
         [documentId, rows.length],
       );
+      if (beforeCommit) await beforeCommit(client);
       await client.query('COMMIT');
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch { /* best effort */ }
@@ -191,7 +194,7 @@ export async function processPptxCore(doc, openaiKey, lang = 'nl', deps = {}) {
       }),
     }));
 
-    await persistChunksAtomic({ documentId, rows, deps: { supabaseAdmin, pgPool } });
+    await persistChunksAtomic({ documentId, rows, beforeCommit: doc.beforeCommit, deps: { supabaseAdmin, pgPool } });
 
     log(`[process-pptx] doc=${documentId} dia's=${slides.length} chunks=${rows.length} mode=${mode}`);
     return { totalChunks: rows.length, slideCount: slides.length, mode };
@@ -316,7 +319,7 @@ export async function processDocxCore(doc, openaiKey, deps = {}) {
       };
     });
 
-    await persistChunksAtomic({ documentId, rows, deps: { supabaseAdmin, pgPool } });
+    await persistChunksAtomic({ documentId, rows, beforeCommit: doc.beforeCommit, deps: { supabaseAdmin, pgPool } });
 
     log(`[process-docx] doc=${documentId} type=${ext} chunks=${rows.length} paged=${paged} pages=${pagesAssigned}`);
     return { totalChunks: rows.length, paged, pagesAssigned };
@@ -453,7 +456,7 @@ export async function processPlainRagDocument(doc, openaiKey, deps = {}) {
       };
     });
 
-    await persistChunksAtomic({ documentId, rows, deps: { supabaseAdmin, pgPool } });
+    await persistChunksAtomic({ documentId, rows, beforeCommit: doc.beforeCommit, deps: { supabaseAdmin, pgPool } });
 
     log(`[process-rag] doc=${documentId} type=${ext} chunks=${rows.length} paged=${paged} pages=${pagesAssigned}`);
     return { totalChunks: rows.length, paged, pagesAssigned };

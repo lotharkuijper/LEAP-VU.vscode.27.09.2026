@@ -17,6 +17,7 @@ import {
 import { useActiveCourse } from '../../contexts/ActiveCourseContext';
 import { useLanguage } from '../../i18n';
 import { AdminHint } from '../../components/help/AdminHint';
+import { CourseLeftoversPanel } from './CourseLeftoversPanel';
 import { ListRow, StatusBadge } from '../../components/ui/ListRow';
 import { EnrollmentModeDialog } from '../../components/EnrollmentModeDialog';
 import type { EnrollmentMode } from '../../services/enrollment.service';
@@ -46,12 +47,15 @@ interface DeleteCounts {
   journal_entries: number;
   extra_folders: number;
   documents: number;
+  conversations: number;
+  quiz_attempts: number;
+  concepts: number;
 }
 
 export function CoursesAdminTab() {
-  const { session, isAdmin } = useAuth();
+  const { session, isAdmin, refreshProfile } = useAuth();
   const { refreshCourses } = useCourseAccess();
-  const { setActiveCourse } = useActiveCourse();
+  const { activeCourseId, setActiveCourse } = useActiveCourse();
   const { t } = useLanguage();
   const navigate = useNavigate();
   const [courses, setCourses] = useState<CourseRow[]>([]);
@@ -362,6 +366,12 @@ export function CoursesAdminTab() {
     setCascadeDialogError(null);
   }
 
+  // Was dit de actieve cursus, dan is die keuze in het profiel ook weg.
+  async function afterDelete(courseId: string) {
+    await Promise.all([loadCourses(), refreshCourses()]);
+    if (courseId === activeCourseId) await refreshProfile();
+  }
+
   async function confirmCascadeDelete() {
     const c = cascadeTarget;
     if (!c) return;
@@ -384,7 +394,7 @@ export function CoursesAdminTab() {
         setCascadeDialogError(json.error || t('coursesAdmin.errors.deleteFailed', { status: String(res.status) }));
         return;
       }
-      await Promise.all([loadCourses(), refreshCourses()]);
+      await afterDelete(c.id);
       success = true;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : t('common.unknownError');
@@ -427,7 +437,7 @@ export function CoursesAdminTab() {
         }
         return;
       }
-      await Promise.all([loadCourses(), refreshCourses()]);
+      await afterDelete(c.id);
       success = true;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : t('common.unknownError');
@@ -880,6 +890,8 @@ export function CoursesAdminTab() {
         )}
       </section>
 
+      <CourseLeftoversPanel />
+
       <AlertDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
@@ -1030,6 +1042,12 @@ export function CoursesAdminTab() {
                   </li>
                   <li data-testid="cascade-count-journal">
                     {t('coursesAdmin.cascadeDialog.journal', { count: String(cascadeCounts.journal_entries) })}
+                  </li>
+                  <li data-testid="cascade-count-chats">
+                    {t('coursesAdmin.cascadeDialog.chats', { count: String(cascadeCounts.conversations), quizzes: String(cascadeCounts.quiz_attempts) })}
+                  </li>
+                  <li data-testid="cascade-count-concepts">
+                    {t('coursesAdmin.cascadeDialog.concepts', { count: String(cascadeCounts.concepts) })}
                   </li>
                   <li data-testid="cascade-count-extra-folders">
                     {t('coursesAdmin.cascadeDialog.extraFolders', { count: String(cascadeCounts.extra_folders) })}

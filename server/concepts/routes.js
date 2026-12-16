@@ -28,6 +28,7 @@ import {
   conceptRegenKey, conceptRemovedKey, mergeDismissKey, readKeyValue, writeKeyValue,
 } from '../lib/keyValue.js';
 import { registerConceptEvidenceRoutes } from './conceptEvidence.js';
+import { conceptJobs } from './conceptJobs.js';
 import {
   classifyConceptDifficulty,
   classifyConceptRole,
@@ -1174,8 +1175,6 @@ ${combinedText}`;
 // proxy's (bv. in de VU-hosting) vaak afgebroken. De app start daarom een taak
 // en vraagt de voortgang op. Taken leven in het geheugen van dit proces
 // (verdwijnen bij een herstart) en zijn alleen zichtbaar voor wie ze startte.
-const conceptJobs = new Map();
-
 const CONCEPT_JOB_TTL_MS = 60 * 60 * 1000;
 
 // Volgorde van de begrippen in de stof (server/concepts/conceptOrder.js): waar komt elk

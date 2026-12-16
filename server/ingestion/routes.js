@@ -3,13 +3,8 @@ import { promises as dnsPromises } from 'node:dns';
 import { Agent as UndiciAgent } from 'undici';
 import { chunkPlainText } from '../rag/chunking.js';
 import { WEB_SOURCE_PURPOSES, recordDocMutation, summarizeWebSync } from '../documents/courseFiles.js';
-import { DOCX_PAGED_EXT } from '../documents/documentRender.js';
 import {
-  authUser,
-  isCourseTeacher,
   isStaffForCourse,
-  loadProfileRoleEmail,
-  profileCache,
   resolveAdminUser,
 } from '../lib/auth.js';
 import {
@@ -19,7 +14,7 @@ import {
   sleepMs,
 } from '../lib/azureOpenai.js';
 import { documentsHasContentHash, webSourcesAvailable } from '../lib/schemaFlags.js';
-import { SUPERUSER_EMAIL, supabaseAdmin } from '../lib/supabase.js';
+import { supabaseAdmin } from '../lib/supabase.js';
 import { sanitizeMetadata, sanitizeText } from '../lib/sanitizeText.js';
 import { translateServerMessage } from '../i18n/serverI18n.js';
 import {
@@ -33,12 +28,7 @@ import {
   normalizeUrl as normalizeWebUrl,
   sameWebEnvironment as sameWebEnv,
 } from './webImport.js';
-import {
-  ensureCourseRagFolder,
-  processDocxCore,
-  processPptxCore,
-  processRagDocumentById,
-} from './pipeline.js';
+import { ensureCourseRagFolder } from './pipeline.js';
 
 // Directe Postgres-verbinding voor operaties die PostgREST niet kan
 // uitvoeren, zoals bytea-inserts van binaire bestanden.
@@ -88,175 +78,6 @@ const WEB_IMPORT_HEARTBEAT_MS = Math.max(1000, Number(process.env.WEB_IMPORT_HEA
 const WEB_IMPORT_PAGE_PACING_MS = Math.max(0, Number(process.env.WEB_IMPORT_PAGE_PACING_MS ?? 500));
 
 export function registerIngestionRoutes(app) {
-  // POST /api/admin/process-pptx — server-side PowerPoint-extractie + semantische
-  // chunking. Body: { documentId, lang? }. Toegang: admin/superuser of staff van
-  // een cursus die aan de map van het document gekoppeld is.
-  app.post('/api/admin/process-pptx', async (req, res) => {
-    if (!supabaseAdmin) return res.status(503).json({ error: 'DB niet beschikbaar' });
-    if (!AZURE_EMBEDDINGS_READY) return res.status(503).json({ error: EMBEDDINGS_NOT_CONFIGURED_MSG });
-
-    const auth = await authUser(req);
-    if (auth.error) return res.status(auth.error.status).json(auth.error.body);
-    const { user } = auth;
-    const { data: profile } = await profileCache.get(user.id, loadProfileRoleEmail);
-
-    const { documentId, lang = 'nl' } = req.body || {};
-    if (!documentId) return res.status(400).json({ error: 'documentId vereist' });
-
-    try {
-      const { data: doc, error: docErr } = await supabaseAdmin
-        .from('documents')
-        .select('id, title, filename, file_path, bucket, mime_type, file_type, folder_id')
-        .eq('id', documentId)
-        .maybeSingle();
-      // Transiënte query-fout niet als 404 maskeren: anders denkt de docent dat het
-      // document weg is en herimporteert die het (duplicaat + onnodige embeddings).
-      if (docErr) return res.status(500).json({ error: `Kon document niet opzoeken: ${docErr.message}` });
-      if (!doc) return res.status(404).json({ error: 'Document niet gevonden' });
-
-      const ext = (doc.file_type || '').toLowerCase().replace(/^\./, '');
-      if (ext !== 'pptx') {
-        return res.status(400).json({ error: 'Dit endpoint verwerkt alleen .pptx-bestanden' });
-      }
-
-      // Autorisatie: admin/superuser of staff van een gekoppelde cursus.
-      const isAdmin = profile?.role === 'admin' || profile?.email === SUPERUSER_EMAIL;
-      if (!isAdmin) {
-        let allowed = false;
-        if (doc.folder_id) {
-          const { data: assignments } = await supabaseAdmin
-            .from('course_folder_assignments')
-            .select('course_id')
-            .eq('folder_id', doc.folder_id);
-          for (const a of assignments || []) {
-            if (await isCourseTeacher(user.id, a.course_id)) { allowed = true; break; }
-          }
-        }
-        if (!allowed) return res.status(403).json({ error: 'Geen rechten voor dit document' });
-      }
-
-      // Statusovergangen + extractie/chunking/embeddings in de gedeelde kern.
-      const result = await processPptxCore(doc, null, lang);
-      return res.json({ ok: true, ...result });
-    } catch (err) {
-      console.error('[process-pptx] Fout:', err);
-      return res.status(err.status || 500).json({ error: err.message });
-    }
-  });
-
-  // POST /api/admin/process-docx — server-side Word-extractie met paginanummers
-  // (Task #377): LibreOffice→PDF + per-pagina tekst + chunking → elke chunk krijgt
-  // pageStart/pageEnd. Body: { documentId }. Toegang: admin/superuser of staff van
-  // een cursus die aan de map van het document gekoppeld is (identiek aan -pptx).
-  app.post('/api/admin/process-docx', async (req, res) => {
-    if (!supabaseAdmin) return res.status(503).json({ error: 'DB niet beschikbaar' });
-    if (!AZURE_EMBEDDINGS_READY) return res.status(503).json({ error: EMBEDDINGS_NOT_CONFIGURED_MSG });
-
-    const auth = await authUser(req);
-    if (auth.error) return res.status(auth.error.status).json(auth.error.body);
-    const { user } = auth;
-    const { data: profile } = await profileCache.get(user.id, loadProfileRoleEmail);
-
-    const { documentId } = req.body || {};
-    if (!documentId) return res.status(400).json({ error: 'documentId vereist' });
-
-    try {
-      const { data: doc, error: docErr } = await supabaseAdmin
-        .from('documents')
-        .select('id, title, filename, file_path, bucket, mime_type, file_type, folder_id')
-        .eq('id', documentId)
-        .maybeSingle();
-      // Transiënte query-fout niet als 404 maskeren: anders denkt de docent dat het
-      // document weg is en herimporteert die het (duplicaat + onnodige embeddings).
-      if (docErr) return res.status(500).json({ error: `Kon document niet opzoeken: ${docErr.message}` });
-      if (!doc) return res.status(404).json({ error: 'Document niet gevonden' });
-
-      const ext = (doc.file_type || '').toLowerCase().replace(/^\./, '');
-      if (!DOCX_PAGED_EXT.has(ext)) {
-        return res.status(400).json({ error: 'Dit endpoint verwerkt alleen .docx/.doc/.odt-bestanden' });
-      }
-
-      // Autorisatie: admin/superuser of staff van een gekoppelde cursus.
-      const isAdmin = profile?.role === 'admin' || profile?.email === SUPERUSER_EMAIL;
-      if (!isAdmin) {
-        let allowed = false;
-        if (doc.folder_id) {
-          const { data: assignments } = await supabaseAdmin
-            .from('course_folder_assignments')
-            .select('course_id')
-            .eq('folder_id', doc.folder_id);
-          for (const a of assignments || []) {
-            if (await isCourseTeacher(user.id, a.course_id)) { allowed = true; break; }
-          }
-        }
-        if (!allowed) return res.status(403).json({ error: 'Geen rechten voor dit document' });
-      }
-
-      const result = await processDocxCore(doc, null);
-      return res.json({ ok: true, ...result });
-    } catch (err) {
-      console.error('[process-docx] Fout:', err);
-      return res.status(err.status || 500).json({ error: err.message });
-    }
-  });
-
-  // POST /api/admin/process-rag-document — generieke server-side verwerking van een
-  // RAG-bron op document-id (pdf/txt/plain → processPlainRagDocument; pptx/docx
-  // worden ook correct gedispatcht). Alle paden persisteren ATOMISCH via
-  // persistChunksAtomic (delete+insert+status in één transactie), zodat een
-  // document nooit zijn fragmenten kwijtraakt door een crash/limiet halverwege —
-  // dit vervangt het oude, niet-atomische client-side embed→swap-pad voor PDF's.
-  // Body: { documentId, lang? }. Toegang: admin/superuser of staff van een cursus
-  // die aan de map van het document gekoppeld is (identiek aan -pptx/-docx).
-  app.post('/api/admin/process-rag-document', async (req, res) => {
-    if (!supabaseAdmin) return res.status(503).json({ error: 'DB niet beschikbaar' });
-    if (!AZURE_EMBEDDINGS_READY) return res.status(503).json({ error: EMBEDDINGS_NOT_CONFIGURED_MSG });
-
-    const auth = await authUser(req);
-    if (auth.error) return res.status(auth.error.status).json(auth.error.body);
-    const { user } = auth;
-    const { data: profile } = await profileCache.get(user.id, loadProfileRoleEmail);
-
-    const { documentId, lang = 'nl' } = req.body || {};
-    if (!documentId) return res.status(400).json({ error: 'documentId vereist' });
-
-    try {
-      const { data: doc, error: docErr } = await supabaseAdmin
-        .from('documents')
-        .select('id, title, filename, file_path, bucket, mime_type, file_type, folder_id')
-        .eq('id', documentId)
-        .maybeSingle();
-      // Transiënte query-fout niet als 404 maskeren: anders denkt de docent dat het
-      // document weg is en herimporteert die het (duplicaat + onnodige embeddings).
-      if (docErr) return res.status(500).json({ error: `Kon document niet opzoeken: ${docErr.message}` });
-      if (!doc) return res.status(404).json({ error: 'Document niet gevonden' });
-
-      // Autorisatie: admin/superuser of staff van een gekoppelde cursus.
-      const isAdmin = profile?.role === 'admin' || profile?.email === SUPERUSER_EMAIL;
-      if (!isAdmin) {
-        let allowed = false;
-        if (doc.folder_id) {
-          const { data: assignments } = await supabaseAdmin
-            .from('course_folder_assignments')
-            .select('course_id')
-            .eq('folder_id', doc.folder_id);
-          for (const a of assignments || []) {
-            if (await isCourseTeacher(user.id, a.course_id)) { allowed = true; break; }
-          }
-        }
-        if (!allowed) return res.status(403).json({ error: 'Geen rechten voor dit document' });
-      }
-
-      // Statusovergangen + extractie/chunking/embeddings + ATOMISCHE persistentie in
-      // de gedeelde kern. Dispatcht zelf op bestandstype.
-      const result = await processRagDocumentById(documentId, lang);
-      return res.json({ ok: true, ...result });
-    } catch (err) {
-      console.error('[process-rag-document] Fout:', err);
-      return res.status(err.status || 500).json({ error: err.message });
-    }
-  });
-
   // POST /api/admin/import-web/discover — ontdek de pagina's van een webomgeving
   // (Task #234). Body: { url }. Crawlt (sitemap of BFS) binnen dezelfde omgeving
   // en geeft een lijst { url, title } terug zodat de docent kan kiezen wat te

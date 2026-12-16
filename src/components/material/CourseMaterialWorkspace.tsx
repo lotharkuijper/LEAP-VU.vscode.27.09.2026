@@ -11,9 +11,10 @@ import {
   type Readiness,
   type WebSource,
 } from '../../services/course-files.service';
-import { RAGDocumentStatusPanel } from '../RAGDocumentStatusPanel';
 import { FilesStep } from './FilesStep';
+import { ProcessingStep } from './ProcessingStep';
 import { PurposeReview } from './PurposeReview';
+import { ResetMaterialPanel } from './ResetMaterialPanel';
 import { ReadinessStep, WarningList, type MaterialStep } from './ReadinessStep';
 import { HelpTip } from '../help/HelpTip';
 import type { ExtractionOptions } from '../../lib/conceptExtractionJob';
@@ -62,6 +63,8 @@ export function CourseMaterialWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [reviewDeferred, setReviewDeferred] = useState(false);
+  // Na "Opnieuw beginnen" laadt de leerlijn opnieuw (nieuwe key).
+  const [resetCount, setResetCount] = useState(0);
   const load = useCallback(async () => {
     if (!activeCourseId) return;
     setLoading(true);
@@ -171,8 +174,13 @@ export function CourseMaterialWorkspace({
       {files && step === 'files' && (
         <>
           <WarningList warnings={warningsFor('files').filter(w => w.code !== 'unconfirmedPurposes')} onGoTo={onStepChange} currentStep="files" />
-          <FilesStep courseId={activeCourseId} files={files} projects={projects} webSources={webSources} onChanged={() => void load()} onGoToProjects={() => onGoToTab('projects_admin')} />
-          <LeerlijnPanel courseId={activeCourseId} files={files} />
+          <FilesStep courseId={activeCourseId} files={files} projects={projects} webSources={webSources} onChanged={() => void load()} onGoToProjects={() => onGoToTab('projects_admin')} onGoToConcepts={() => onStepChange('concepts')} />
+          <LeerlijnPanel key={`${activeCourseId}-${resetCount}`} courseId={activeCourseId} files={files} />
+          <ResetMaterialPanel
+            key={`reset-${activeCourseId}`}
+            courseId={activeCourseId}
+            onDone={() => { setResetCount((n) => n + 1); onConceptsChanged?.(); void load(); }}
+          />
         </>
       )}
 
@@ -180,7 +188,7 @@ export function CourseMaterialWorkspace({
         <div className="space-y-4">
           <AdminHint variant="intro">{t('material.processing.intro')}</AdminHint>
           <WarningList warnings={warningsFor('processing')} onGoTo={onStepChange} currentStep="processing" />
-          <RAGDocumentStatusPanel />
+          {files && <ProcessingStep courseId={activeCourseId} files={files} onChanged={() => void load()} />}
         </div>
       )}
 

@@ -60,7 +60,7 @@ describe('groupPagesBySection', () => {
 
 describe('FilesStep — websites als één bron', () => {
   it('toont een website als één rij en niet elke pagina los', () => {
-    wrap(<FilesStep courseId="c1" files={[page('a'), page('b')]} projects={[]} webSources={[source]} onChanged={() => {}} onGoToProjects={() => {}} />);
+    wrap(<FilesStep courseId="c1" files={[page('a'), page('b')]} projects={[]} webSources={[source]} onChanged={() => {}} onGoToProjects={() => {}} onGoToConcepts={() => {}} />);
     const row = screen.getByTestId('row-web-source-s1');
     expect(row.textContent).toMatch(/boek\.vu\.nl\/biostat/);
     expect(row.textContent).toMatch(/2/);
@@ -79,7 +79,7 @@ describe('FilesStep — websites als één bron', () => {
         summary: { total: 2, imported: 1, unchanged: 0, skipped: 0, errors: 1, notFound: 1 } },
     ]));
     const onChanged = vi.fn();
-    wrap(<FilesStep courseId="c1" files={[page('a'), page('b')]} projects={[]} webSources={[source]} onChanged={onChanged} onGoToProjects={() => {}} />);
+    wrap(<FilesStep courseId="c1" files={[page('a'), page('b')]} projects={[]} webSources={[source]} onChanged={onChanged} onGoToProjects={() => {}} onGoToConcepts={() => {}} />);
     fireEvent.click(screen.getByTestId('button-resync-web-source-s1'));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     const [url, init] = fetchMock.mock.calls[0];
@@ -89,7 +89,7 @@ describe('FilesStep — websites als één bron', () => {
   });
 
   it('opent ‘Website toevoegen’ vanuit Bestanden', () => {
-    wrap(<FilesStep courseId="c1" files={[]} projects={[]} onChanged={() => {}} onGoToProjects={() => {}} />);
+    wrap(<FilesStep courseId="c1" files={[]} projects={[]} onChanged={() => {}} onGoToProjects={() => {}} onGoToConcepts={() => {}} />);
     fireEvent.click(screen.getByTestId('button-add-website'));
     expect(screen.getByTestId('dialog-add-website')).toBeTruthy();
     expect(screen.getByTestId('input-web-url')).toBeTruthy();

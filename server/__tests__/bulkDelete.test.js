@@ -28,7 +28,7 @@ describe('bevestiging met de cursusnaam', () => {
 
 describe('fragmenten tellen (regressie Microbiologie, 2026-10-18)', () => {
   it('telt in de database, niet in de browser (de API geeft hoogstens 1000 rijen)', () => {
-    const panel = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'components', 'RAGDocumentStatusPanel.tsx'), 'utf8');
+    const panel = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'components', 'material', 'ProcessingStep.tsx'), 'utf8');
     expect(panel).not.toMatch(/from\('document_chunks'\)/);
     expect(panel).toMatch(/fetchChunkStats\(/);
     const route = routeSource("app.get('/api/admin/course-files/:courseId/chunk-stats'");
