@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Save, Loader2, Sparkles, Database, FileText, FolderOpen, Trash2, Plus, Lightbulb, Search, Wand2, Upload, BarChart3, CheckCircle2, AlertCircle, ChevronDown } from 'lucide-react';
+import { Save, Loader2, Sparkles, Database, FileText, Trash2, Plus, Lightbulb, Search, Wand2, Upload, BarChart3, CheckCircle2, AlertCircle, ChevronDown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useActiveCourse } from '../contexts/ActiveCourseContext';
 import { useLanguage } from '../i18n';
@@ -85,22 +85,11 @@ interface ItembankMapping {
   exsection_path: string[];
 }
 
-interface RagSource {
-  id?: string;
-  concept_id: string;
-  folder_id: string | null;
-}
-
 interface QuizPrompt {
   id?: string;
   name: string;
   content: string;
   is_active?: boolean;
-}
-
-interface FolderRow {
-  id: string;
-  name: string;
 }
 
 const PROMPT_LABELS: Record<string, string> = {
@@ -119,13 +108,11 @@ export function QuizSourcesAdminPanel() {
   const [loading, setLoading] = useState(false);
   const [savingMix, setSavingMix] = useState(false);
   const [savingMappings, setSavingMappings] = useState(false);
-  const [savingRag, setSavingRag] = useState(false);
   const [savingPromptName, setSavingPromptName] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [schemaReady, setSchemaReady] = useState(true);
 
   const [concepts, setConcepts] = useState<Concept[]>([]);
-  const [folders, setFolders] = useState<FolderRow[]>([]);
   const [sections, setSections] = useState<ItembankSection[]>([]);
 
   const [mix, setMix] = useState<SourceMix>({ ...DEFAULT_MIX });
@@ -134,7 +121,6 @@ export function QuizSourcesAdminPanel() {
   // standaard en niet wat de docent ooit heeft bewaard.
   const [mixConfigured, setMixConfigured] = useState(false);
   const [mappings, setMappings] = useState<ItembankMapping[]>([]);
-  const [ragSources, setRagSources] = useState<RagSource[]>([]);
   const [prompts, setPrompts] = useState<QuizPrompt[]>([]);
   const [promptDrafts, setPromptDrafts] = useState<Record<string, string>>({});
 
@@ -210,13 +196,6 @@ export function QuizSourcesAdminPanel() {
       }
       setConcepts(conceptResult.concepts as Concept[]);
 
-      // Folders voor RAG-koppeling
-      const { data: folderRows } = await supabase
-        .from('document_folders')
-        .select('id, name')
-        .order('name');
-      setFolders(folderRows || []);
-
       // Itembank-secties
       try {
         const secRes = await fetch(`/api/admin/itembank-sections?courseId=${encodeURIComponent(courseId)}`, { headers });
@@ -256,17 +235,6 @@ export function QuizSourcesAdminPanel() {
         if (mapRes.ok) {
           const mapData = await mapRes.json();
           setMappings(mapData.mappings || []);
-        }
-      } catch {
-        /* niet kritiek */
-      }
-
-      // RAG sources
-      try {
-        const ragRes = await fetch(`/api/admin/concept-rag-sources/${courseId}`, { headers });
-        if (ragRes.ok) {
-          const ragData = await ragRes.json();
-          setRagSources(ragData.sources || []);
         }
       } catch {
         /* niet kritiek */
@@ -343,24 +311,6 @@ export function QuizSourcesAdminPanel() {
       showMsg('error', err instanceof Error ? err.message : t('admin.quizSources.unknownError'));
     }
     setSavingMappings(false);
-  }
-
-  async function handleSaveRagSources() {
-    if (!activeCourseId) return;
-    setSavingRag(true);
-    try {
-      const res = await fetch(`/api/admin/concept-rag-sources/${activeCourseId}`, {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify({ sources: ragSources.filter(s => s.folder_id) }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || t('admin.quizSources.saveFailed'));
-      showMsg('success', t('admin.quizSources.ragLinksSaved', { saved: String(data.saved) }));
-    } catch (err) {
-      showMsg('error', err instanceof Error ? err.message : t('admin.quizSources.unknownError'));
-    }
-    setSavingRag(false);
   }
 
   async function handleSavePrompt(name: string) {
@@ -587,14 +537,6 @@ export function QuizSourcesAdminPanel() {
       showMsg('error', err instanceof Error ? err.message : t('admin.quizSources.csv.error'));
     }
     setCsvImporting(false);
-  }
-
-  function setRagFolder(conceptId: string, folderId: string) {
-    setRagSources(prev => {
-      const others = prev.filter(s => s.concept_id !== conceptId);
-      if (!folderId) return others;
-      return [...others, { concept_id: conceptId, folder_id: folderId }];
-    });
   }
 
   if (!activeCourseId) {
@@ -1228,42 +1170,6 @@ export function QuizSourcesAdminPanel() {
             )}
           </div>
         )}
-      </section>
-
-      {/* RAG-folder mapping */}
-      <section className="bg-white border border-gray-200 rounded-xl p-5 space-y-3" data-testid="section-rag-folder-mapping">
-        <h3 className="font-semibold text-gray-900 flex items-center gap-2">
-          <FolderOpen className="w-4 h-4" /> {t('admin.quizSources.rag.title')}<HelpTip id="quizSources.ragFolders" />
-        </h3>
-        <AdminHint variant="intro">{t('admin.quizSources.rag.desc')}</AdminHint>
-        <ConceptAccordion concepts={concepts} testIdPrefix="rag" renderConcept={concept => {
-            const current = ragSources.find(s => s.concept_id === concept.id);
-            return (
-              <div key={concept.id} className="flex items-center gap-3 p-2 border border-gray-100 rounded">
-                <span className="flex-1 text-sm text-gray-800">{concept.name}</span>
-                <select
-                  value={current?.folder_id || ''}
-                  onChange={e => setRagFolder(concept.id, e.target.value)}
-                  className="text-xs border border-gray-300 rounded px-2 py-1 max-w-xs"
-                  data-testid={`select-rag-folder-${concept.id}`}
-                >
-                  <option value="">{t('admin.quizSources.rag.noFolder')}</option>
-                  {folders.map(f => (
-                    <option key={f.id} value={f.id}>{f.name}</option>
-                  ))}
-                </select>
-              </div>
-            );
-          }} />
-        <button
-          onClick={handleSaveRagSources}
-          disabled={savingRag}
-          className="px-4 py-2 bg-emerald-600 text-white text-sm font-medium rounded-lg hover:bg-emerald-700 disabled:opacity-50 flex items-center gap-2"
-          data-testid="button-save-rag-sources"
-        >
-          <Save className="w-4 h-4" />
-          {savingRag ? t('admin.quizSources.rag.saving') : t('admin.quizSources.rag.save')}
-        </button>
       </section>
 
       {/* Quiz prompts — globaal, alleen zichtbaar/bewerkbaar voor admin/superuser. */}

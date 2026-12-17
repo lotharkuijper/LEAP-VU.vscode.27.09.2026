@@ -47,7 +47,7 @@ function topicFieldRule(topics, en) {
     : `\n- Geef elke vraag een "topic": precies één van ${list}, letterlijk overgenomen — het onderwerp waar de vraag vooral over gaat.`;
 }
 
-/** De opdracht aan het taalmodel om quizvragen te schrijven. */
+/** De opdracht aan het taalmodel om meerkeuze- of open vragen te schrijven (een casus: quizCase.js). */
 export function buildGenerationPrompt({ topics, difficulty, questionType, count, ragContext, strict, lang = 'nl' }) {
   const en = normalizeLang(lang) !== 'nl';
   const ctx = contextSection(ragContext, strict);
@@ -79,7 +79,7 @@ Voor elke vraag:
     example = en
       ? `[\n  {\n    "type": "mcq",\n    "question": "The question here",\n    "options": ["Option A", "Option B", "Option C", "Option D"],\n    "correctAnswer": 0,\n    "explanation": "Explanation of why this is correct, directed at you"${topicJson}\n  }\n]`
       : `[\n  {\n    "type": "mcq",\n    "question": "De vraag hier",\n    "options": ["Optie A", "Optie B", "Optie C", "Optie D"],\n    "correctAnswer": 0,\n    "explanation": "Uitleg waarom dit correct is, gericht aan jou"${topicJson}\n  }\n]`;
-  } else if (questionType === 'open') {
+  } else {
     core = en
       ? `Generate ${count} ${diff} open questions about ${topicsLabel}.${ctx}
 
@@ -96,25 +96,6 @@ Voor elke vraag:
     example = en
       ? `[\n  {\n    "type": "open",\n    "question": "The open question here",\n    "modelAnswer": "A worked-out example answer of a few sentences.",\n    "rubric": "- Mentions definition X\\n- References mechanism Y\\n- Provides an example"${topicJson}\n  }\n]`
       : `[\n  {\n    "type": "open",\n    "question": "De open vraag hier",\n    "modelAnswer": "Een uitgewerkt voorbeeldantwoord van enkele zinnen.",\n    "rubric": "- Noemt definitie X\\n- Verwijst naar mechanisme Y\\n- Geeft een voorbeeld"${topicJson}\n  }\n]`;
-  } else {
-    core = en
-      ? `Generate ${count} ${diff} case study questions about ${topicsLabel}.${ctx}
-
-For each case:
-- Write a short, realistic problem sketch ("context") of 3–6 sentences describing a research or practical situation relevant to ${topicsLabel}.
-- Then ask one clear question ("question") that forces the student to approach the problem analytically.
-- Provide a "modelAnswer": an ideal answer of approximately 5–8 sentences.
-- Provide a "rubric": brief assessment criteria (3–5 bullets, in one string with newlines).${topicRule}`
-      : `Genereer ${count} ${diff} casusvragen over ${topicsLabel}.${ctx}
-
-Voor elke casus:
-- Schrijf eerst een korte, realistische probleemschets ("context") van 3–6 zinnen waarin een onderzoeks- of praktijksituatie wordt geschetst die past bij ${topicsLabel}.
-- Stel daarna één duidelijke vraag ("question") die de student dwingt het probleem analytisch te benaderen.
-- Geef een "modelAnswer": een ideaal antwoord van ongeveer 5–8 zinnen.
-- Geef een "rubric": korte beoordelingscriteria (3–5 bullets, in één string met newlines).${topicRule}`;
-    example = en
-      ? `[\n  {\n    "type": "casus",\n    "context": "Short case description of a few sentences.",\n    "question": "The question for this case",\n    "modelAnswer": "A worked-out example answer of a few sentences.",\n    "rubric": "- Names the core of the case\\n- Applies the right course concept\\n- Gives a well-founded conclusion"${topicJson}\n  }\n]`
-      : `[\n  {\n    "type": "casus",\n    "context": "Korte casusbeschrijving van enkele zinnen.",\n    "question": "De vraag bij deze casus",\n    "modelAnswer": "Een uitgewerkt voorbeeldantwoord van enkele zinnen.",\n    "rubric": "- Benoemt de kern van de casus\\n- Past het juiste begrip uit de cursus toe\\n- Geeft een onderbouwde conclusie"${topicJson}\n  }\n]`;
   }
 
   const format = en
@@ -123,8 +104,7 @@ Voor elke casus:
   return `${core}\n\n${secondPersonRule(lang)}\n\n${format}${outputLanguageDirective(lang)}`;
 }
 
-/** Maximaal aantal teken-budget per generatie (casus is langer). */
-export const generationMaxTokens = (questionType) => (questionType === 'casus' ? 3000 : 2048);
+export const GENERATION_MAX_TOKENS = 2048;
 
 /** Leest het eerste JSON-array of -object uit een antwoord van het taalmodel. */
 export function extractJSON(content, kind) {
@@ -192,12 +172,33 @@ export function checkQuestionStructure(q) {
   return `onbekend vraagtype: ${String(q.type)}`;
 }
 
-/** Wat de browser van een vraag ziet vóór het antwoord: geen sleutel, uitleg of rubric. */
+/** Wat een student van een casus ziet bij deze vraag: het verhaal en alle informatie tot nu toe. */
+export const caseText = (q) => [q.context, q.earlierInfo, q.newInfo].filter(Boolean).join('\n\n');
+
+/** Een vervolgvraag van een casus (niet de eerste). Andere vragen kennen geen stappen. */
+export const isFollowUp = (q) => q?.type === 'casus' && q.step > 0;
+
+/**
+ * Wat de browser van een vraag ziet vóór het antwoord: geen sleutel, uitleg of
+ * rubric. Een vervolgvraag van een casus blijft dicht (`locked`) tot de vorige is
+ * beantwoord: de vraag zelf kan al iets verklappen. Zie openStep.
+ */
 export function publicQuestion(q, index) {
+  if (isFollowUp(q)) return { index, type: q.type, question: '', source: q.source || null, context: q.context, step: q.step, locked: true };
+  return visibleQuestion(q, index);
+}
+
+function visibleQuestion(q, index) {
   const base = { index, type: q.type, question: q.question, source: q.source || null };
   if (q.type === 'mcq') return { ...base, options: q.options };
-  if (q.type === 'casus') return { ...base, context: q.context };
+  if (q.type === 'casus') return { ...base, context: q.context, ...(Number.isInteger(q.step) ? { step: q.step, newInfo: q.newInfo || '' } : {}) };
   return q.extype ? { ...base, extype: q.extype } : base;
+}
+
+/** De vervolgvraag van een casus die opengaat na het antwoord op vraag `index`, anders null. */
+export function openStep(questions, index) {
+  const next = questions[index + 1];
+  return isFollowUp(next) ? visibleQuestion(next, index + 1) : null;
 }
 
 /** Wat de browser na het antwoord van een vraag te zien krijgt. */

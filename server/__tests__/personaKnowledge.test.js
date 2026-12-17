@@ -5,7 +5,8 @@ import { allServerSource, routeSource } from './helpers/serverSource.js';
 import { STUDENT_PERSONA_FIELDS } from '../projects/studentPersonaView.js';
 import {
   isDataDocument, canBeKnowledge, knowledgeFieldsFrom, copyKnowledgeFields, filterKnowledgeIds,
-  buildEvaluatorMaterial, buildProjectKnowledgeContext, knownByMap, EVALUATOR_TOTAL_MAX_CHARS,
+  buildEvaluatorMaterial, buildProjectKnowledgeContext, knownByMap, splitByBudget,
+  CHAT_WHOLE_DOCS_MAX_CHARS, EVALUATOR_TOTAL_MAX_CHARS,
 } from '../projects/personaKnowledge.js';
 
 // "Wat kent deze persona?" (2026-10-27). Per persona kiest de docent welke
@@ -101,6 +102,23 @@ describe('beoordelaar en chat-persona', () => {
     expect(out.backgroundContext).toContain('Interne cijfers');
     expect(out.citedContext).not.toContain('Interne cijfers');
   });
+  it('wat past gaat in zijn geheel mee, alleen een te lang document wordt doorzocht', () => {
+    const opdracht = { id: A, filename: 'opdracht.pdf', is_visible_to_students: true, document_ref_id: 'r1', content_text: `Start ${'x'.repeat(18000)} Lever een verslag in.` };
+    const boek = { id: B, filename: 'boek.pdf', is_visible_to_students: true, document_ref_id: 'r2', content_text: 'y'.repeat(CHAT_WHOLE_DOCS_MAX_CHARS) };
+    const notitie = { id: C, filename: 'notitie.docx', is_visible_to_students: false, document_ref_id: 'r3', content_text: 'Alleen voor de persona' };
+    const { whole, tooLong } = splitByBudget([opdracht, boek, notitie]);
+    expect(whole).toEqual([opdracht, notitie]);
+    expect(tooLong).toEqual([boek]);
+    const out = buildProjectKnowledgeContext({ docs: [opdracht, boek, notitie], whole, matched: [{ document_id: 'r2', content: 'Passage uit het boek' }] });
+    expect(out.citedContext).toContain('Lever een verslag in.');
+    expect(out.citedContext).toContain('[2] boek.pdf\nPassage uit het boek');
+    expect(out.backgroundContext).toContain('Alleen voor de persona');
+    expect(out.sources.map((x) => x.title)).toEqual(['opdracht.pdf', 'boek.pdf']);
+  });
+  it('geen enkel gekozen document valt stil weg, ook niet bij veel korte documenten', () => {
+    const docs = Array.from({ length: 8 }, (_, i) => ({ id: `d${i}`, filename: `d${i}.docx`, is_visible_to_students: true, content_text: `tekst ${i}` }));
+    expect(buildProjectKnowledgeContext({ docs, whole: docs }).sources).toHaveLength(8);
+  });
   it('overzicht wie welk document kent', () => {
     expect(knownByMap([{ id: 'p1', name: 'Ambtenaar', project_knowledge_doc_ids: [A] }, { id: 'p2', name: 'Bewoner', project_knowledge_doc_ids: [] }]))
       .toEqual({ [A]: [{ id: 'p1', name: 'Ambtenaar' }] });
@@ -122,6 +140,9 @@ describe('koppeling in de server', () => {
     expect(route).not.toMatch(/from\('project_documents'\)/);
     expect(route).not.toMatch(/persona\.rag_enabled/);
     expect(route).toMatch(/loadPersonaProjectDocs\(supabaseAdmin, persona\)/);
+    // De docent koos het document: geen gelijkenisdrempel die het alsnog weglaat.
+    expect(route).toMatch(/splitByBudget\(docs\)/);
+    expect(route).toMatch(/message, 0, cfg\.match_count/);
     expect(route).toMatch(/persona\.course_knowledge/);
   });
   it('beoordelaars lezen hun kennis, niet meer de oude rubric-uploads of alle projectdocumenten', () => {

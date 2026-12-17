@@ -14,6 +14,8 @@ import { courseFeatureOnFor, rejectIfFeatureOff } from '../lib/courseFeatureGate
 import { quizAttemptsHasNewSchema, quizSourcesSchemaReady } from '../lib/schemaFlags.js';
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabaseAdmin } from '../lib/supabase.js';
 import { QUIZ_PROMPT_DEFAULTS, promptsHasSection } from '../prompts/promptStore.js';
+import { courseRagFolderIds } from '../lib/courseData.js';
+import { passagesPerConcept } from './conceptPassages.js';
 import { normalizeMix } from './quizSourcesMix.js';
 import { itembankSourceOrFilter } from './itembankScope.js';
 
@@ -78,8 +80,10 @@ function buildQuizSummaryParams({ topics, difficulty, questionType, questions, a
     const fb = (ev.feedback || '').trim();
     const ff = (ev.feedforward || '').trim();
     const sc = ev.score != null ? `${ev.score}/100` : noScore;
-    const ctx = qType === 'casus' && q?.context
-      ? (lang !== 'nl' ? `\n  - Case: ${q.context}` : `\n  - Casus: ${q.context}`)
+    // Het verhaal van een casus staat één keer in de samenvatting, bij de eerste vraag.
+    const story = [q?.step > 0 ? '' : q?.context, q?.newInfo].filter(Boolean).join(' ');
+    const ctx = qType === 'casus' && story
+      ? (lang !== 'nl' ? `\n  - Case: ${story}` : `\n  - Casus: ${story}`)
       : '';
     const qLabel = lang !== 'nl' ? 'Question' : 'Vraag';
     const ansLabel = lang !== 'nl' ? 'Your answer' : 'Jouw antwoord';
@@ -450,72 +454,6 @@ export function registerQuizRoutes(app) {
     }
   });
 
-  // ---- Endpoints: concept ↔ primaire RAG-folder -------------------------------
-  app.get('/api/admin/concept-rag-sources/:courseId', async (req, res) => {
-    const auth = await requireAdminOrDocent(req, res);
-    if (!auth) return;
-    const { courseId } = req.params;
-    // Per-cursus staff-check: admin/superuser overal, anders alleen docenten
-    // van déze cursus (course_members.member_role='teacher'). Voorkomt dat een
-    // teacher-anywhere docent instellingen van een andere cursus wijzigt.
-    if (auth.role !== 'admin' && !(await isCourseTeacher(auth.user.id, courseId))) {
-      return res.status(403).json({ error: 'Geen docent-toegang tot deze cursus' });
-    }
-    if (!quizSourcesSchemaReady) {
-      return res.status(503).json({ error: 'quiz_sources schema niet beschikbaar — pas de migratie toe.' });
-    }
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('concept_rag_sources')
-        .select('id, concept_id, course_id, folder_id, created_at')
-        .eq('course_id', courseId);
-      if (error) return res.status(500).json({ error: error.message });
-      return res.json({ sources: data || [] });
-    } catch (err) {
-      return res.status(500).json({ error: err.message });
-    }
-  });
-
-  app.put('/api/admin/concept-rag-sources/:courseId', async (req, res) => {
-    const auth = await requireAdminOrDocent(req, res);
-    if (!auth) return;
-    const { courseId } = req.params;
-    // Per-cursus staff-check: admin/superuser overal, anders alleen docenten
-    // van déze cursus (course_members.member_role='teacher'). Voorkomt dat een
-    // teacher-anywhere docent instellingen van een andere cursus wijzigt.
-    if (auth.role !== 'admin' && !(await isCourseTeacher(auth.user.id, courseId))) {
-      return res.status(403).json({ error: 'Geen docent-toegang tot deze cursus' });
-    }
-    if (!quizSourcesSchemaReady) {
-      return res.status(503).json({ error: 'quiz_sources schema niet beschikbaar — pas de migratie toe.' });
-    }
-    const { sources } = req.body || {};
-    if (!Array.isArray(sources)) {
-      return res.status(400).json({ error: 'sources moet een array zijn' });
-    }
-    try {
-      await supabaseAdmin
-        .from('concept_rag_sources')
-        .delete()
-        .eq('course_id', courseId);
-      const rows = sources
-        .filter(s => s && s.concept_id && s.folder_id)
-        .map(s => ({
-          concept_id: s.concept_id,
-          course_id: courseId,
-          folder_id: s.folder_id,
-          created_by: auth.user.id,
-        }));
-      if (rows.length > 0) {
-        const { error } = await supabaseAdmin.from('concept_rag_sources').insert(rows);
-        if (error) return res.status(500).json({ error: error.message });
-      }
-      return res.json({ success: true, saved: rows.length });
-    } catch (err) {
-      return res.status(500).json({ error: err.message });
-    }
-  });
-
   // ---- Endpoints: bronnen-mix per cursus --------------------------------------
   // `normalizeMix` is verhuisd naar ./quizSourcesMix.js zodat client (preview) en
   // server (persist) dezelfde regels delen en het los unit-testbaar is.
@@ -608,29 +546,11 @@ export function registerQuizRoutes(app) {
       return res.json({ availability: {}, schema_ready: false });
     }
     try {
-      // 1) Primaire RAG-folders per concept
-      const { data: ragRows } = await supabaseAdmin
-        .from('concept_rag_sources')
-        .select('concept_id, folder_id')
-        .eq('course_id', courseId)
-        .in('concept_id', conceptIds);
-      const folderByConcept = new Map((ragRows || []).map(r => [r.concept_id, r.folder_id]));
+      // 1) Passages uit de leerstof die bij het begrip zijn vastgelegd (concept_evidence),
+      // alleen uit bestanden die de quiz mag gebruiken.
+      const passages = await passagesPerConcept(supabaseAdmin, { courseId, conceptIds, courseFolderIds: courseRagFolderIds });
 
-      // 2) Document-counts per folder
-      const folderIds = [...new Set((ragRows || []).map(r => r.folder_id).filter(Boolean))];
-      const docCountByFolder = new Map();
-      if (folderIds.length > 0) {
-        const { data: docs } = await supabaseAdmin
-          .from('documents')
-          .select('id, folder_id')
-          .in('folder_id', folderIds)
-          .eq('bucket', 'rag_sources');
-        for (const d of docs || []) {
-          docCountByFolder.set(d.folder_id, (docCountByFolder.get(d.folder_id) || 0) + 1);
-        }
-      }
-
-      // 3) ItemBank-mappings per concept
+      // 2) ItemBank-mappings per concept
       const { data: mapRows } = await supabaseAdmin
         .from('concept_itembank_sections')
         .select('concept_id, exsection_path, course_id')
@@ -680,16 +600,15 @@ export function registerQuizRoutes(app) {
         itembankCountByConcept.set(cid, { total, mcq, open });
       }
 
-      // 4) Compose result. Wanneer de itembank-prefilter de hard-limit raakte,
+      // 3) Compose result. Wanneer de itembank-prefilter de hard-limit raakte,
       // markeren we per concept dat de count een ondergrens is — zodat de UI
       // dat niet als exact getal presenteert.
       const availability = {};
       for (const cid of conceptIds) {
-        const fId = folderByConcept.get(cid) || null;
         const ibCounts = itembankCountByConcept.get(cid) || { total: 0, mcq: 0, open: 0 };
         availability[cid] = {
-          primary_folder_id: fId,
-          rag_doc_count: fId ? (docCountByFolder.get(fId) || 0) : null,
+          passage_count: passages.get(cid)?.count || 0,
+          file_count: passages.get(cid)?.files.size || 0,
           itembank_question_count: ibCounts.total,
           itembank_mcq_count: ibCounts.mcq,
           itembank_open_count: ibCounts.open,
@@ -697,35 +616,6 @@ export function registerQuizRoutes(app) {
         };
       }
       return res.json({ availability, schema_ready: true, truncated: itemsTruncated });
-    } catch (err) {
-      return res.status(500).json({ error: err.message });
-    }
-  });
-
-  // ---- Endpoint: primaire RAG-folder-IDs voor concept-set ---------------------
-  // Wordt gebruikt door de RAG-search om eerst binnen die folders te zoeken.
-  app.post('/api/quiz/primary-rag-folders', async (req, res) => {
-    const auth = await requireAuthUser(req, res);
-    if (!auth) return;
-    const { courseId, conceptIds = [] } = req.body || {};
-    if (!courseId || !Array.isArray(conceptIds) || conceptIds.length === 0) {
-      return res.json({ folderIds: [] });
-    }
-    // Cross-course leak voorkomen.
-    const hasAccess = await userHasCourseAccess(auth.user, auth.profile, courseId);
-    if (!hasAccess) return res.status(403).json({ error: 'Geen toegang tot deze cursus' });
-    if (!quizSourcesSchemaReady) {
-      return res.json({ folderIds: [], schema_ready: false });
-    }
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('concept_rag_sources')
-        .select('folder_id')
-        .eq('course_id', courseId)
-        .in('concept_id', conceptIds);
-      if (error) return res.status(500).json({ error: error.message });
-      const folderIds = [...new Set((data || []).map(r => r.folder_id).filter(Boolean))];
-      return res.json({ folderIds, schema_ready: true });
     } catch (err) {
       return res.status(500).json({ error: err.message });
     }

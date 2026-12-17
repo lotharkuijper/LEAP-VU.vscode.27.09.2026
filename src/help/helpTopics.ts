@@ -90,7 +90,6 @@ export const HELP_TOPICS = [
   // Verdieping (fase 2/3)
   'quizSources.coverage',
   'quizSources.csvImport',
-  'quizSources.ragFolders',
   'searchSensitivity.courseOverride',
   'searchSensitivity.extraction',
   'chatInstructions.perCourse',

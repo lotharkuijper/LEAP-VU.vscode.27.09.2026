@@ -27,15 +27,10 @@ export function normalizeMix(mix) {
 /**
  * Verdeelt `total` vragen naar verhouding over de drie bronnen; de vragen die
  * na afronden overblijven gaan naar de bronnen met het grootste restdeel, zodat
- * de som precies `total` is. Bij casus gaat het itembank-deel naar de vrij
- * gegenereerde vragen (de itembank heeft geen casusvragen).
+ * de som precies `total` is.
  */
-export function distributeMix(total, mix, questionType) {
-  let { pct_rag, pct_itembank, pct_llm } = mix;
-  if (questionType === 'casus') {
-    pct_llm += pct_itembank;
-    pct_itembank = 0;
-  }
+export function distributeMix(total, mix) {
+  const { pct_rag, pct_itembank, pct_llm } = mix;
   const sum = pct_rag + pct_itembank + pct_llm;
   if (sum <= 0) return { rag: 0, itembank: 0, llm: total };
   const ragF = (pct_rag / sum) * total;

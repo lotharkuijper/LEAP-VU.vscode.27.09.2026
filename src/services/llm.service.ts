@@ -299,6 +299,10 @@ export interface OpenQuestion {
 export interface CasusQuestion {
   type: 'casus';
   context: string;
+  /** Plaats in een casus met vervolgvragen (0 = eerste); ontbreekt bij een losse casus van vóór 2026-12-17. */
+  step?: number;
+  /** Wat er bij deze vraag aan het verhaal wordt toegevoegd. */
+  newInfo?: string;
   question: string;
   modelAnswer: string;
   rubric: string;

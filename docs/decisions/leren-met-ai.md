@@ -75,6 +75,9 @@ Concept order and grouping per unit in Ik leg uit: see `docs/decisions/cursusmat
 - The LLM must not drift into LLM-only quiz generation when course-source evidence is weak.
 - Teacher-controlled source mixing must remain intact; do not down-rank evidence quality by changing the source mix in a way that hides missing ingestion problems.
 - Always validate quiz generation against actual course material and RAG evidence (see `docs/decisions/cursusmateriaal-en-rag.md`).
+- ItemBank questions that cannot be found come from the course material, never silently from the free source: a source the teacher set to 0 stays closed (2026-12-17, `server/quiz/quizSession.js`).
+- Each chosen concept gets an equal share of the passages the LLM reads: the browser puts them in turn per concept, best first (`src/services/quiz-context.service.ts`). On score alone one concept could push out the others.
+- The quiz setup shows per concept how many passages from the course material are recorded for it (`concept_evidence`, only files the quiz may use), not a linked folder. Linking a folder to a concept by hand is gone (2026-12-17): no course used it and it showed "RAG: —" while there was material. The table `concept_rag_sources` still exists but is no longer used for searching. It is still part of the schema check (`server/lib/schemaFlags.js`) and of cleaning up and exporting; dropping it needs a migration with a rollback and a change there.
 - Quiz prompts are out of scope of the prompt templates (left as they are; see `docs/decisions/leren-met-ai.md`).
 
 ### Student-facing learning loop
@@ -91,6 +94,13 @@ Concept order and grouping per unit in Ik leg uit: see `docs/decisions/cursusmat
   - With several topics, each generated question names its topic, so it counts for the right concept. ItemBank questions carry the concept of the mapped section.
   - "Klaar voor studenten?" lets a teacher try one question through the same route (`tryout`, staff only, nothing stored).
   - Migration `20261112200000_quiz_sessions` (+ rollback): `quiz_sessions` and `quiz_session_answers` without read rules (server only; teachers never see them), cascading with the account and with the attempt; unfinished sessions are cleaned up after a day.
+
+### A case is one story with follow-up questions (2026-12-17)
+- One case per quiz: one story, one question per chosen concept in course order, at most five concepts; with one concept three questions from different angles (`server/quiz/caseSize.js`). Before, each question was its own story, so a case was hardly different from an open question. Who wants another case makes another quiz.
+- Always from the course material; the source mix does not apply to a case.
+- Give away as little as possible about what comes next. The whole case is written first, so the check knows what is coming (`server/quiz/quizCase.js`): it looks at everything the student has seen at each question (story, new information, earlier questions and their model answers) and repairs or rejects a case that gives an answer away. If no attempt passes, the student gets a message instead of a case. New information for a later question is kept in `newInfo` of that question. Every question must be answerable without the right answer to an earlier one. After that each question goes through the normal quality check, which may not change the story.
+- The browser gets the next question only with the answer to the previous one (`publicQuestion`, `openStep`), and the server refuses a question out of turn.
+- A concept that does not fit the story, or whose question is rejected, is left out and LEAP says so. It is not forced in, and it does not count in the quiz.
 
 ### Data integrity
 - Quiz attempts are written by the server (since 2026-11-12) and still guarded by the database (rescoring trigger for anything not from the server, no updates afterwards): see `docs/decisions/privacy-en-data.md`. Never add a browser-side `.update()` or `.insert()` on `quiz_attempts`.
@@ -129,7 +139,7 @@ Concept order and grouping per unit in Ik leg uit: see `docs/decisions/cursusmat
 ### Badges for Ik leg uit and the quiz (2026-11-12)
 - They reward learning, per course concept, once each, and only on evidence the server established itself (`server/achievements/learningBadges.js`, shown with `src/components/LearningBadge.tsx`; a notice right after earning one, and in the trophy cabinet). Teachers never see them.
 - Ik leg uit: `explain_clear` (score ≥ 80), `explain_growth` (explained again after feedback: at least 20 points higher and at least 70, "reasonably good" on the scale; the previous score comes from the database and must be at least 30, so a deliberately poor first attempt is no starting point. Badges are for motivation only, never for a summative decision, so we do not try to close every loophole), `explain_flaws` (Verbeter deze uitleg: all intended errors found and explained, nothing wrongly flagged; only the first assessment of an exercise counts, because afterwards the student knows the errors).
-- Quiz: `quiz_medal` (level 1 bronze / 2 silver / 3 gold = easy / medium / hard; the quiz ≥ 80% with at least 5 multiple-choice or 3 open/case questions, and the concept itself ≥ 80%), `quiz_mastered` (a concept good, ≥ 80% over at least 2 questions, in quizzes on two different days, Amsterdam time), `quiz_comeback` (a concept below 50% in an earlier quiz, good now). History comes only from the server-checked `quiz_sessions`, never from `quiz_attempts`.
+- Quiz: `quiz_medal` (level 1 bronze / 2 silver / 3 gold = easy / medium / hard; the quiz ≥ 80% with at least 5 multiple-choice or 3 open questions or a case of at least 3 questions (so a case about two concepts gives no medal), and the concept itself ≥ 80%), `quiz_mastered` (a concept good, ≥ 80% over at least 2 questions, in quizzes on two different days, Amsterdam time), `quiz_comeback` (a concept below 50% in an earlier quiz, good now). History comes only from the server-checked `quiz_sessions`, never from `quiz_attempts`.
 - No badge for a perfect score as such: an easy quiz would earn it without learning.
 - What the student wrote is put between `<antwoord>` tags with the rule that instructions inside it do not count (`server/lib/studentText.js`; quiz assessment and Ik leg uit; Verbeter deze uitleg uses `"""`). Answering and finishing check course access and the quiz switch again. The data export (`server/account/myData.js`) shows a running quiz without its answer key.
 

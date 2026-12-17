@@ -5,7 +5,7 @@
 // tolerantie van R/exams (extol) vergeleken; de tekst daarbij maakt de browser.
 
 import { STUDENT_TEXT_RULE, wrapStudentText } from '../lib/studentText.js';
-import { extractJSON, secondPersonRule } from './quizQuestions.js';
+import { caseText, extractJSON, secondPersonRule } from './quizQuestions.js';
 
 export const EVALUATE_PROMPT_MODE = 'quiz_evaluate_open';
 export const EVALUATE_TEMPERATURE = 0.3;
@@ -51,7 +51,7 @@ export function buildEvaluationPrompt(q, studentAnswer, lang = 'nl') {
     ? 'Je bent een ervaren docent aan de VU Amsterdam en beoordeelt jouw antwoord op een casusvraag. Houd zowel de inhoudelijke juistheid als het correct toepassen op de geschetste casus mee in je oordeel.'
     : 'Je bent een ervaren docent aan de VU Amsterdam en beoordeelt jouw antwoord op een open vraag.';
   const questionBlock = q.type === 'casus'
-    ? `Casusbeschrijving:\n${q.context}\n\nVraag bij de casus:\n${q.question}`
+    ? `Casusbeschrijving:\n${caseText(q)}\n\nVraag bij de casus:\n${q.question}`
     : `Open vraag:\n${q.question}`;
   return `${persona}
 

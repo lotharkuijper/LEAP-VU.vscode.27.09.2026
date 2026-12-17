@@ -6,7 +6,7 @@ import type { QuestionType } from '../services/llm.service';
 // blind oplossen + vergelijken, bronnenmix 50/50):
 //   mcq   n=1:  7s   n=5: 11s
 //   open  n=1: 11s   n=3: 38s (2 van 3 met verbeterronde)
-//   casus n=1: 15s   n=3: 15s
+//   casus (één verhaal met n vragen, gemeten 2026-12-17): n=2: 17s   n=3: 24s   n=4: 36-72s
 // Vragen worden parallel gecontroleerd, dus de tijd groeit minder dan
 // evenredig; verbeterrondes geven uitschieters. Vandaar een bandbreedte
 // (laag = alles in één keer goed, hoog = met verbeteringen) plus ~3s voor het
@@ -15,12 +15,12 @@ import type { QuestionType } from '../services/llm.service';
 // De schatting leert bij: na elke quiz wordt de verhouding werkelijke/geschatte
 // tijd per vraagvorm bijgehouden (voortschrijdend gemiddelde in localStorage).
 
-// Volgorde mcq < open < casus blijft voor elk aantal gelden (zelfde perExtra
-// voor open en casus); de live-kalibratie stelt de absolute waarden bij.
+// Volgorde mcq < open < casus blijft voor elk aantal gelden; de live-kalibratie
+// stelt de absolute waarden bij.
 const MODEL: Record<QuestionType, { base: number; perExtra: number }> = {
   mcq: { base: 7, perExtra: 1 },
   open: { base: 11, perExtra: 3 },
-  casus: { base: 14, perExtra: 3 },
+  casus: { base: 12, perExtra: 8 },
 };
 const RETRIEVAL_SECONDS = 3;
 const HIGH_FACTOR = 1.8;

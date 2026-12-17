@@ -11,9 +11,10 @@
 //  - Databestanden (soort 'data', of een data-extensie zonder andere soort) zijn
 //    NOOIT persona-kennis: een persona analyseert geen dataset. Wie verbanden uit
 //    de data wil laten kennen, maakt er een verslag van (een gewoon document).
-//  - Een chat-persona (Begeleider, Rolspeler) zoekt in zijn projectdocumenten
-//    zoals in cursusmateriaal: opgedeeld in fragmenten (ragProcessing.js,
-//    indexProjectKnowledgeText). Fragmenten uit documenten die studenten mogen
+//  - Een chat-persona (Begeleider, Rolspeler) krijgt zijn projectdocumenten bij
+//    elke vraag in hun geheel mee (splitByBudget). Alleen wat daar niet in past,
+//    wordt doorzocht in fragmenten (ragProcessing.js, indexProjectKnowledgeText),
+//    zonder drempel: de docent koos het document, dus het telt altijd mee. Tekst uit documenten die studenten mogen
 //    zien, krijgen een bronnummer; uit verborgen documenten gebruikt de persona
 //    alleen de inhoud, zonder bron die de student niet kan openen.
 //  - Een Beoordelaar leest zijn documenten (rubric, opdracht) in zijn geheel:
@@ -24,7 +25,9 @@ export const COURSE_KNOWLEDGE_MODES = ['none', 'all', 'selected'];
 export const DATA_EXT_RE = /\.(xlsx|xls|csv|tsv|ods|sav|omv|omt|jasp|rdata|rds|sps|do|dta)$/i;
 export const EVALUATOR_DOC_MAX_CHARS = 30000;
 export const EVALUATOR_TOTAL_MAX_CHARS = 60000;
-// Valt een gekozen document (nog) niet te doorzoeken, dan gaat het begin mee.
+// Zoveel tekens projectdocumenten gaan in een gesprek in hun geheel mee.
+export const CHAT_WHOLE_DOCS_MAX_CHARS = 40000;
+// Levert een langer document (nog) geen fragmenten op, dan gaat het begin mee.
 export const UNINDEXED_FALLBACK_CHARS = 6000;
 const MAX_IDS = 200;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -187,14 +190,32 @@ export async function ensureIndexed(db, docs, index) {
   return { failed };
 }
 
+/** Welke documenten gaan in hun geheel mee, en welke zijn daar te lang voor? Volgorde van kiezen telt. */
+export function splitByBudget(docs, maxChars = CHAT_WHOLE_DOCS_MAX_CHARS) {
+  const whole = [];
+  const tooLong = [];
+  let left = maxChars;
+  for (const d of Array.isArray(docs) ? docs : []) {
+    const size = String(d.content_text || '').length;
+    if (size <= left) {
+      whole.push(d);
+      left -= size;
+    } else {
+      tooLong.push(d);
+    }
+  }
+  return { whole, tooLong };
+}
+
 /**
- * Context uit de projectdocumenten van een chat-persona. matched: gevonden
- * fragmenten (document_id = documents-rij van het projectdocument); docs: de
- * gekozen projectdocumenten; unindexed: documenten zonder fragmenten (begin gaat mee).
+ * Context uit de projectdocumenten van een chat-persona. docs: de gekozen
+ * projectdocumenten; whole: documenten die in hun geheel meegaan; matched:
+ * gevonden fragmenten uit de andere (document_id = documents-rij van het
+ * projectdocument); unindexed: documenten zonder fragmenten (begin gaat mee).
  * Zichtbaar voor studenten → genummerde bron (de student kan hem openen);
  * verborgen → achtergrondkennis zonder bron.
  */
-export function buildProjectKnowledgeContext({ matched = [], docs = [], unindexed = [], startIndex = 1, maxDocs = 5 } = {}) {
+export function buildProjectKnowledgeContext({ whole = [], matched = [], docs = [], unindexed = [], startIndex = 1 } = {}) {
   const byRef = new Map(docs.filter((d) => d.document_ref_id).map((d) => [d.document_ref_id, d]));
   const sources = [];
   const cited = [];
@@ -205,7 +226,6 @@ export function buildProjectKnowledgeContext({ matched = [], docs = [], unindexe
     if (doc.is_visible_to_students) {
       let idx = indexByDoc.get(doc.id);
       if (idx === undefined) {
-        if (sources.length >= maxDocs) return;
         idx = startIndex + sources.length;
         indexByDoc.set(doc.id, idx);
         sources.push({ index: idx, title: doc.filename || 'Document', kind: 'project_document', documentRef: doc.id, ...(typeof similarity === 'number' ? { similarity } : {}) });
@@ -215,6 +235,7 @@ export function buildProjectKnowledgeContext({ matched = [], docs = [], unindexe
       background.push(`(${doc.filename || 'Document'})\n${text}`);
     }
   };
+  for (const d of whole) add(d, String(d.content_text || ''));
   for (const c of Array.isArray(matched) ? matched : []) add(byRef.get(c.document_id), c.content || '', c.similarity);
   for (const d of Array.isArray(unindexed) ? unindexed : []) add(d, String(d.content_text || '').slice(0, UNINDEXED_FALLBACK_CHARS));
   return { sources, citedContext: cited.join('\n\n---\n\n'), backgroundContext: background.join('\n\n---\n\n') };

@@ -1,5 +1,6 @@
 import multer from 'multer';
 import officeParserPkg from 'officeparser';
+import { extractPdfPageTexts } from '../ingestion/pdfPageText.js';
 
 function normalizeOfficeText(value) {
   if (value == null) return '';
@@ -48,12 +49,19 @@ async function officeAstToText(data) {
   return normalizeOfficeText(data);
 }
 
-export const parseOfficeAsync = (buffer) => new Promise((resolve, reject) => {
-  officeParserPkg.parseOffice(buffer, (data, err) => {
-    if (err) reject(err);
-    else officeAstToText(data).then(resolve, reject);
-  });
-});
+const isPdf = (buffer) => Buffer.from(buffer).subarray(0, 1024).includes('%PDF-');
+
+/**
+ * Tekst uit een kantoorbestand of pdf. Een pdf gaat altijd langs onze eigen
+ * pdf.js: officeparser brengt een andere versie mee, en twee versies in één
+ * proces delen hun worker en weigeren dan. Gebruik de promise van officeparser en
+ * niet de callback: naast de callback wijst hij ook zijn promise af, en die
+ * afwijzing vangt dan niemand op.
+ */
+export async function parseOfficeAsync(buffer) {
+  if (isPdf(buffer)) return (await extractPdfPageTexts(buffer, { keepLines: true })).join('\n\n').trim();
+  return officeAstToText(await officeParserPkg.parseOffice(buffer));
+}
 
 // 15 MB ruwe upload-cap; tekstextractie kan kleiner uitkomen en wordt
 // daarna nog eens beperkt door MAX_DOC_CHARS.
@@ -71,7 +79,7 @@ export function getFileMimeType(ext) {
 // als multipart/form-data. Velden: file (binary), groupId. Ondersteunde
 // formaten: tekst (.txt/.md/.csv/.tsv/.json) en kantoor-formaten (.pdf,
 // .docx, .pptx, .xlsx, .odt, .ods, .odp). Voor kantoor-formaten wordt de
-// platte tekst geëxtraheerd via officeparser.
+// platte tekst geëxtraheerd (parseOfficeAsync).
 export const MAX_DOC_CHARS = 200000;
 
 const TEXT_EXT_RE = /\.(txt|md|markdown|csv|tsv|json|log)$/i;
@@ -84,7 +92,7 @@ export async function extractTextFromUpload(file) {
     return file.buffer.toString('utf8');
   }
   if (OFFICE_EXT_RE.test(name)) {
-    // officeparser herkent het type aan de inhoud van de buffer.
+    // Het type volgt uit de inhoud van de buffer, niet uit de naam.
     const text = await parseOfficeAsync(file.buffer);
     return normalizeOfficeText(text);
   }
