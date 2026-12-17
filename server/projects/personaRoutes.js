@@ -33,6 +33,7 @@ import { MAX_DOC_CHARS, docUpload, extractTextFromUpload } from '../lib/uploads.
 import { changedFaceFields, faceFields, sanitizeAvatar, syncPersonaFace } from './personaAvatar.js';
 import {
   buildProjectKnowledgeContext,
+  splitByBudget,
   canBeKnowledge,
   chunkCounts,
   copyKnowledgeFields,
@@ -426,8 +427,8 @@ export function registerProjectPersonaRoutes(app) {
       //    niets, alles, of gekozen bestanden). Altijd binnen de cursusmappen;
       //  * geüploade documenten voor deze persona — uitsluitend van de huidige
       //    groep, zodat parallelle groepen elkaars uploads niet mengen;
-      //  * de projectdocumenten die deze persona kent (personaKnowledge.js),
-      //    doorzocht in fragmenten; nooit databestanden;
+      //  * de projectdocumenten die deze persona kent (personaKnowledge.js): in hun
+      //    geheel, en alleen wat te lang is in fragmenten; nooit databestanden;
       //  * eerder gemaakte afspraken uit afgesloten gesprekken met deze persona.
       const ragSettingsP = loadRagSettings(project?.course_id || null);
       const [, rag, groupDocs, projectKnowledge, priorAgreements] = await Promise.all([
@@ -467,23 +468,28 @@ export function registerProjectPersonaRoutes(app) {
           return docs || [];
         })(),
         (async () => {
-          if (!persona.project_id) return { docs: [], matched: [], unindexed: [] };
+          if (!persona.project_id) return { docs: [], whole: [], matched: [], unindexed: [] };
           const docs = await loadPersonaProjectDocs(supabaseAdmin, persona);
-          if (!docs.length) return { docs, matched: [], unindexed: [] };
-          const counts = await chunkCounts(supabaseAdmin, docs.map(d => d.document_ref_id));
-          const indexed = docs.filter(d => d.document_ref_id && (counts[d.document_ref_id] || 0) > 0);
-          const unindexed = docs.filter(d => !indexed.includes(d));
+          const { whole, tooLong } = splitByBudget(docs);
+          if (!tooLong.length) return { docs, whole, matched: [], unindexed: [] };
+          const counts = await chunkCounts(supabaseAdmin, tooLong.map(d => d.document_ref_id));
+          const indexed = tooLong.filter(d => d.document_ref_id && (counts[d.document_ref_id] || 0) > 0);
+          const unindexed = tooLong.filter(d => !indexed.includes(d));
           // Nog niet doorzoekbaar: begin gaat nu mee, en de fragmenten worden alsnog gemaakt.
           if (unindexed.some(d => d.document_ref_id)) indexPersonaKnowledgeInBackground(persona);
           let matched = [];
           if (indexed.length) {
             const cfg = (await ragSettingsP).project;
             ({ matched } = await searchChunksServerSide(
-              message, cfg.similarity_threshold, cfg.match_count, null, null, lang, null,
+              message, 0, cfg.match_count, null, null, lang, null,
               { documentIds: indexed.map(d => d.document_ref_id) }
             ));
           }
-          return { docs, matched: matched || [], unindexed };
+          // Een document waaruit niets gevonden is (zoeken mislukt, of andere documenten
+          // gingen voor), gaat met zijn begin mee: de persona weet dan dat het er is.
+          const found = new Set((matched || []).map(c => c.document_id));
+          const notFound = indexed.filter(d => !found.has(d.document_ref_id));
+          return { docs, whole, matched: matched || [], unindexed: [...unindexed, ...notFound] };
         })(),
         (async () => {
           const { data: closedThreads } = await supabaseAdmin
@@ -502,7 +508,7 @@ export function registerProjectPersonaRoutes(app) {
       // uploads van de groep (per document ~6k tekens).
       const context = rag.context || '';
       const projectNumbered = buildProjectKnowledgeContext({
-        matched: projectKnowledge.matched, docs: projectKnowledge.docs, unindexed: projectKnowledge.unindexed,
+        ...projectKnowledge,
         startIndex: (rag.sources || []).length + 1,
       });
       const groupNumbered = numberDocumentSources(groupDocs, { startIndex: (rag.sources || []).length + projectNumbered.sources.length + 1, kind: 'persona_document' });
@@ -515,7 +521,7 @@ export function registerProjectPersonaRoutes(app) {
         ? `\n\nContext uit cursusmateriaal (elk fragment begint met zijn bronnummer):\n${context}`
         : '';
       const projectDocBlock = (projectNumbered.citedContext
-        ? `\n\nProjectmateriaal dat jij kent (elk fragment begint met zijn bronnummer):\n${projectNumbered.citedContext}`
+        ? `\n\nProjectmateriaal van dit project dat jij al kent; vraag de groep er niet om. Van een lang document zie je alleen een deel: staat iets er niet in, zeg dat dan (elk fragment begint met zijn bronnummer):\n${projectNumbered.citedContext}`
         : '') + (projectNumbered.backgroundContext
         ? `\n\nAchtergrondkennis die alleen jij hebt. Gebruik de inhoud waar het past bij je rol, maar noem geen bron of bestandsnaam en citeer niet letterlijk:\n${projectNumbered.backgroundContext}`
         : '');
