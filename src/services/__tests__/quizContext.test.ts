@@ -61,7 +61,6 @@ describe('retrieveQuizContext — regressie "Ecologisch onderzoek" gaf geen curs
     const calls = (d.search as any).mock.calls;
     expect(calls.map((c: any[]) => c[0])).toEqual(['Ecologisch onderzoek', 'Relatief risico']);
     expect(calls[0][6]).toBeUndefined();
-    expect(calls[0][7]).toEqual(['concept-eco']);
 
     const d2 = deps();
     await retrieveQuizContext({ ...base, expansionEnabled: true, topics: [TOPIC] }, d2);
@@ -77,6 +76,20 @@ describe('retrieveQuizContext — regressie "Ecologisch onderzoek" gaf geen curs
     const out = await retrieveQuizContext({ ...base, topics: [TOPIC] }, d);
     expect(out.chunks.map(c => c.id)).toEqual(['ev-1', 'live-9', 'ev-2']);
     expect(out.chunks[0].similarity).toBe(0.7);
+  });
+
+  it('geeft elk onderwerp om beurten ruimte, ook als één onderwerp overal hoger scoort', async () => {
+    const other = { id: 'concept-rr', name: 'Relatief risico' };
+    const d = deps({
+      search: vi.fn(async (name: string) => (name === other.name
+        ? { ...emptySearch(0.9), chunks: ['r1', 'r2', 'r3'].map((id, i) => chunk(id, 'doc-validiteit', 0.9 - i / 100)) }
+        : emptySearch())) as any,
+      evidence: vi.fn(async (id: string) => (id === TOPIC.id ? [chunk('ev-1', 'doc-studiedesigns', 0.5), chunk('r1', 'doc-validiteit', 0.4)] : [])),
+    });
+    const out = await retrieveQuizContext({ ...base, topics: [TOPIC, other] }, d);
+    // r1 hoort bij beide onderwerpen en telt één keer, met de hoogste score.
+    expect(out.chunks.map(c => c.id)).toEqual(['r1', 'ev-1', 'r2', 'r3']);
+    expect(out.chunks[0].similarity).toBe(0.9);
   });
 
   it('blijft leeg als er echt niets is — dan hoort de quiz "geen passend cursusmateriaal" te melden', async () => {

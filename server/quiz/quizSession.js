@@ -12,7 +12,7 @@ import { conceptForQuestion } from './quizQuestions.js';
 import { verifyQuestions, hasCourseMaterial } from './quizVerify.js';
 
 export const MAX_FILL_ROUNDS = 3;
-export const MAX_QUESTIONS = Object.freeze({ mcq: 10, open: 6, casus: 6 });
+export const MAX_QUESTIONS = Object.freeze({ mcq: 10, open: 6 });
 
 const questionKey = (q) => String(q.question || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -37,13 +37,13 @@ function addToSummary(sum, report) {
  * @param {(prompt:string, maxTokens:number) => Promise<string>} p.ask  controle
  * @param {(e:{phase:string, approved:number, target:number}) => void} [p.onProgress]
  */
-export async function composeQuiz({ concepts, questionType, count, ragContext, mix, generate, pickItembank, ask, onProgress }) {
+export async function composeQuiz({ concepts, count, ragContext, mix, generate, pickItembank, ask, onProgress }) {
   const verification = emptySummary();
   const counts = { rag: 0, itembank: 0, llm: 0 };
   if (!hasCourseMaterial(ragContext)) return { questions: [], counts, verification, status: 'no_course_material' };
 
   const topics = concepts.map(c => c.name);
-  const planned = distributeMix(count, mix, questionType);
+  const planned = distributeMix(count, mix);
   let approved = 0;
   const progress = (phase) => { try { onProgress?.({ phase, approved: Math.min(approved, count), target: count }); } catch { /* voortgang mag de quiz niet breken */ } };
   const verifyOpts = {
@@ -89,17 +89,18 @@ export async function composeQuiz({ concepts, questionType, count, ragContext, m
     return kept;
   };
 
-  // 2) Cursusmateriaal en creatief tegelijk; een tekort aan ItemBank-vragen vullen de creatieve vragen aan.
-  const llmPlanned = planned.llm + (planned.itembank - itembankKept.length);
+  // 2) Cursusmateriaal en creatief tegelijk. Een tekort aan ItemBank-vragen komt uit
+  // het cursusmateriaal, nooit stil uit de creatieve bron (2026-12-17).
+  const ragPlanned = planned.rag + (planned.itembank - itembankKept.length);
   const [ragKept, llmKept] = await Promise.all([
-    planned.rag > 0 ? fill('rag', planned.rag) : Promise.resolve([]),
-    llmPlanned > 0 ? fill('llm', llmPlanned) : Promise.resolve([]),
+    ragPlanned > 0 ? fill('rag', ragPlanned) : Promise.resolve([]),
+    planned.llm > 0 ? fill('llm', planned.llm) : Promise.resolve([]),
   ]);
 
   // 3) Nog te weinig? Aanvullen uit de bronnen in de mix (cursusmateriaal eerst).
   const topUp = [];
-  if (planned.rag > 0) topUp.push('rag');
-  if (llmPlanned > 0 || topUp.length === 0) topUp.push('llm');
+  if (ragPlanned > 0) topUp.push('rag');
+  if (planned.llm > 0) topUp.push('llm');
   for (const src of topUp) {
     const missing = count - (itembankKept.length + ragKept.length + llmKept.length);
     if (missing <= 0) break;
@@ -137,4 +138,4 @@ export function scoreQuiz(questions, answers) {
 }
 
 /** Wat er in quiz_attempts.questions_data komt: de vraag zoals de student hem na afloop terugziet. */
-export const questionForHistory = ({ conceptId: _c, topic: _t, ...q }) => q;
+export const questionForHistory = ({ conceptId: _c, topic: _t, earlierInfo: _e, ...q }) => q;

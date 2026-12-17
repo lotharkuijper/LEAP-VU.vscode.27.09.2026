@@ -108,7 +108,6 @@ export async function retrieveQuizContext(
         args.expansionEnabled
           ? { enabled: true, definition: t.definition || undefined, keyPoints: t.keyPoints || undefined }
           : undefined,
-        [t.id],
       ).catch(err => {
         console.warn(`[quiz-context] zoeken voor "${t.name}" mislukt:`, err);
         return null;
@@ -118,23 +117,34 @@ export async function retrieveQuizContext(
     deps.allowedDocumentIds(courseId, role).catch(() => new Set<string>()),
   ]);
 
-  const merged = new Map<string, DocumentChunk>();
+  const best = new Map<string, DocumentChunk>();
   const evidenceKeys = new Set<string>();
-  const add = (c: DocumentChunk, isEvidence: boolean) => {
+  const perTopic = topics.map(() => new Set<string>());
+  const add = (c: DocumentChunk, topic: number) => {
     const k = chunkKey(c);
-    const cur = merged.get(k);
-    if (!cur || (c.similarity || 0) > (cur.similarity || 0)) merged.set(k, c);
-    if (isEvidence) evidenceKeys.add(k);
+    const cur = best.get(k);
+    if (!cur || (c.similarity || 0) > (cur.similarity || 0)) best.set(k, c);
+    perTopic[topic].add(k);
+    return k;
   };
-  for (const s of searches) for (const c of s?.chunks ?? []) add(c, false);
+  searches.forEach((s, i) => { for (const c of s?.chunks ?? []) add(c, i); });
   // Bewijsfragmenten alleen uit documenten die de docent voor de quiz heeft opengezet.
-  for (const list of evidenceLists) {
+  evidenceLists.forEach((list, i) => {
     for (const c of list) {
-      if (c.documentId && allowedDocs.has(c.documentId) && (c.content || '').trim()) add(c, true);
+      if (c.documentId && allowedDocs.has(c.documentId) && (c.content || '').trim()) evidenceKeys.add(add(c, i));
     }
-  }
+  });
 
-  const chunks = [...merged.values()].sort((a, b) => (b.similarity || 0) - (a.similarity || 0));
+  // Per onderwerp de beste eerst, en de onderwerpen om beurten: de server leest
+  // maar een deel (contextCap.js) en elk onderwerp hoort daar een gelijk deel van
+  // te krijgen. Op score alleen kon één onderwerp de andere verdringen.
+  const score = (k: string) => best.get(k)?.similarity || 0;
+  const queues = perTopic.map(keys => [...keys].sort((a, b) => score(b) - score(a)));
+  const ordered = new Set<string>();
+  for (let i = 0; i < Math.max(0, ...queues.map(q => q.length)); i++) {
+    for (const q of queues) if (q[i]) ordered.add(q[i]);
+  }
+  const chunks = [...ordered].map(k => best.get(k) as DocumentChunk);
   const done = searches.filter((s): s is RAGSearchStats => !!s);
   return {
     chunks,

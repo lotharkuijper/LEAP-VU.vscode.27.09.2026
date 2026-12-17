@@ -185,7 +185,7 @@ describe('quiz samenstellen volgens de mix', () => {
     })]);
     return { generate, ask, pickItembank, calls };
   }
-  const base = { concepts: [{ id: 'c1', name: 'Relatief risico' }], questionType: 'mcq', ragContext: RAG };
+  const base = { concepts: [{ id: 'c1', name: 'Relatief risico' }], ragContext: RAG };
 
   it('controleert vragen uit materiaal en creatieve vragen volledig, ItemBank op passendheid; elke vraag krijgt zijn begrip', async () => {
     const s = setup();
@@ -242,9 +242,19 @@ describe('quiz samenstellen volgens de mix', () => {
     const t = setup();
     expect((await composeQuiz({ ...base, count: 1, mix: { pct_rag: 100, pct_itembank: 0, pct_llm: 0 }, ...t, onProgress: () => { throw new Error('UI stuk'); } })).status).toBe('ok');
   });
-  it('de mix: bij casus gaat het ItemBank-deel naar de creatieve vragen', () => {
-    expect(distributeMix(3, { pct_rag: 34, pct_itembank: 33, pct_llm: 33 }, 'mcq')).toEqual({ rag: 1, itembank: 1, llm: 1 });
-    expect(distributeMix(4, { pct_rag: 50, pct_itembank: 50, pct_llm: 0 }, 'casus')).toEqual({ rag: 2, itembank: 0, llm: 2 });
+  it('de mix verdeelt het gevraagde aantal', () => {
+    expect(distributeMix(3, { pct_rag: 34, pct_itembank: 33, pct_llm: 33 })).toEqual({ rag: 1, itembank: 1, llm: 1 });
+  });
+  it('ontbrekende ItemBank-vragen komen uit het cursusmateriaal, nooit uit een bron die de docent op 0 zette', async () => {
+    const s = setup();
+    s.pickItembank = vi.fn(async () => []);
+    const r = await composeQuiz({ ...base, count: 4, mix: { pct_rag: 50, pct_itembank: 50, pct_llm: 0 }, ...s });
+    expect(r.counts).toEqual({ rag: 4, itembank: 0, llm: 0 });
+    expect(s.calls.every(c => c.source === 'rag')).toBe(true);
+    // Ook als er vragen worden afgekeurd, blijft de creatieve bron dicht.
+    const t = setup({ verdictFor: (p) => (/variant [12]\)/.test(p) ? 'reject' : 'ok') });
+    await composeQuiz({ ...base, count: 2, mix: { pct_rag: 0, pct_itembank: 100, pct_llm: 0 }, ...t, pickItembank: async () => [] });
+    expect(t.calls.every(c => c.source === 'rag')).toBe(true);
   });
 });
 

@@ -17,7 +17,10 @@ import {
 } from '../services/llm.service';
 import { fetchSourceMix, distributeMix, SOURCE_LABELS, SOURCE_COLORS, type SourceMix, type MixCounts, type VerificationSummary } from '../services/quiz-mix.service';
 import { chunkToDisplaySource, type DocumentChunk } from '../services/rag.service';
-import { startQuizSession, answerQuizQuestion, finishQuizSession, presentEvaluation } from '../services/quiz-session.service';
+import { startQuizSession, answerQuizQuestion, finishQuizSession, fromPublicQuestion, presentEvaluation, type PublicQuestion } from '../services/quiz-session.service';
+import { MAX_CASE_CONCEPTS, caseStepCount } from '../../server/quiz/caseSize.js';
+import { CaseStory } from '../components/quiz/CaseStory';
+import { standaloneQuestion } from '../lib/caseStory';
 import { EarnedBadgesNotice } from '../components/LearningBadge';
 import type { EarnedBadge } from '../lib/badges';
 import { retrieveQuizContext } from '../services/quiz-context.service';
@@ -62,6 +65,8 @@ import {
 } from 'lucide-react';
 import { RAGStatusIndicator } from '../components/RAGStatusIndicator';
 import { NoticeBanner, useNotice } from '../components/Notice';
+
+const MAX_QUESTIONS = { mcq: 10, open: 6 };
 
 type QuizState = 'setup' | 'ready' | 'active' | 'completed';
 
@@ -202,6 +207,8 @@ export function QuizPage() {
   // De server stelt de quiz samen en kijkt na (services/quiz-session.service.ts).
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [earnedBadges, setEarnedBadges] = useState<EarnedBadge[]>([]);
+  // Begrippen die niet in het verhaal van de casus pasten (namen zoals opgeslagen).
+  const [leftOut, setLeftOut] = useState<string[]>([]);
 
   // Generation + RAG
   const [loading, setLoading] = useState(false);
@@ -224,14 +231,17 @@ export function QuizPage() {
   const [genProgress, setGenProgress] = useState<{
     phase: GenerationPhase; approved: number; target: number; startedAt: number; expected: number;
   } | null>(null);
-  const timeEstimate = useMemo(() => estimateQuizSeconds(questionType, numQuestions), [questionType, numQuestions, genProgress]);
+  // Een casus is één verhaal met een vraag per begrip; het aantal volgt dus uit de keuze.
+  const isCase = questionType === 'casus';
+  const tooManyForCase = isCase && selectedTopicIds.size > MAX_CASE_CONCEPTS;
+  const questionCount = isCase ? caseStepCount(Math.max(1, selectedTopicIds.size)) : numQuestions;
+  const timeEstimate = useMemo(() => estimateQuizSeconds(questionType, questionCount), [questionType, questionCount, genProgress]);
 
-  // Per-begrip beschikbaarheid (Task #57): toont aan jou hoeveel RAG-documenten
-  // en ItemBank-vragen per geselecteerd begrip beschikbaar zijn, zodat je
-  // weet of de bronnen-mix vermoedelijk genoeg materiaal vindt.
+  // Per gekozen begrip: hoeveel passages uit de leerstof erbij zijn vastgelegd en
+  // hoeveel ItemBank-vragen eraan gekoppeld zijn.
   type ConceptAvailability = {
-    primary_folder_id: string | null;
-    rag_doc_count: number | null;
+    passage_count: number;
+    file_count: number;
     itembank_question_count: number;
     itembank_mcq_count?: number;
     itembank_open_count?: number;
@@ -395,6 +405,8 @@ export function QuizPage() {
     () => availableTopics.filter(t => selectedTopicIds.has(t.id)),
     [availableTopics, selectedTopicIds],
   );
+  /** Waar de quiz echt over gaat. */
+  const quizTopics = useMemo(() => selectedTopics.filter(t => !leftOut.includes(t.name)), [selectedTopics, leftOut]);
 
   const toggleTopic = (id: string) => {
     setSelectedTopicIds(prev => {
@@ -418,10 +430,11 @@ export function QuizPage() {
     setContextStats(null);
     setRagStats(null);
     setVerification(null);
+    setLeftOut([]);
     const startedAt = Date.now();
     setGenProgress({
-      phase: 'searching', approved: 0, target: numQuestions, startedAt,
-      expected: estimateQuizSeconds(questionType, numQuestions).expected,
+      phase: 'searching', approved: 0, target: questionCount, startedAt,
+      expected: timeEstimate.expected,
     });
 
     try {
@@ -464,14 +477,15 @@ export function QuizPage() {
           conceptIds: selectedTopics.map(t => t.id),
           difficulty,
           questionType,
-          numQuestions,
+          ...(isCase ? {} : { numQuestions }),
           chunkIds: chunks.map(c => c.id).filter(Boolean),
         }, (e) => setGenProgress(p => p && { ...p, phase: e.phase, approved: e.approved }));
         generated = result.questions;
         mixCounts = result.counts;
+        setLeftOut(result.leftOut);
         if (result.contextStats.total > 0) setContextStats(result.contextStats);
         // Kalibreer de tijdschatting alleen met geslaagde quizzen.
-        if (result.status === 'ok') recordQuizDuration(questionType, numQuestions, (Date.now() - startedAt) / 1000);
+        if (result.status === 'ok') recordQuizDuration(questionType, questionCount, (Date.now() - startedAt) / 1000);
         setVerification(result.verification);
         setSessionId(result.sessionId || null);
         // Geen passend cursusmateriaal → geen enkele vraag is bij de cursus te
@@ -496,9 +510,9 @@ export function QuizPage() {
           setFeedbackError({
             title: onlyErrors
               ? t('quiz.verificationUnavailable')
-              : t('quiz.verificationShortfall', { kept: String(generated.length), requested: String(numQuestions) }),
+              : isCase ? t('quiz.casus.notMade') : t('quiz.verificationShortfall', { kept: String(generated.length), requested: String(numQuestions) }),
             detail: [
-              v.rejected > 0 ? t('quiz.verificationShortfallDetail', { rejected: String(v.rejected) }) : '',
+              v.rejected > 0 && !isCase ? t('quiz.verificationShortfallDetail', { rejected: String(v.rejected) }) : '',
               v.failed > 0 ? t('quiz.verificationFailedDetail', { failed: String(v.failed), error: v.lastError || '' }) : '',
             ].filter(Boolean).join(' '),
           });
@@ -557,8 +571,11 @@ export function QuizPage() {
   };
 
   // Elk antwoord kijkt de server na; pas daarna komen het juiste antwoord en de uitleg mee.
-  const applyReveal = (index: number, reveal: object) => {
-    setQuestions(prev => prev.map((q, i) => (i === index ? ({ ...q, ...reveal } as QuizQuestion) : q)));
+  const applyReveal = (index: number, reveal: object, next?: PublicQuestion | null) => {
+    setQuestions(prev => prev.map((q, i) => {
+      if (i === index) return { ...q, ...reveal } as QuizQuestion;
+      return next?.index === i ? fromPublicQuestion(next) : q;
+    }));
   };
 
   const handleSelectMCQ = async (answerIndex: number) => {
@@ -596,8 +613,8 @@ export function QuizPage() {
     setEvaluating(true);
     setEvalError(null);
     try {
-      const { answer, reveal } = await answerQuizQuestion(sessionId, index, { text });
-      applyReveal(index, reveal);
+      const { answer, reveal, next } = await answerQuizQuestion(sessionId, index, { text });
+      applyReveal(index, reveal, next);
       const raw = (answer as FreeTextAnswer).evaluation;
       const modelAnswer = 'modelAnswer' in reveal ? reveal.modelAnswer : '';
       const evaluation: AnswerEvaluation | null = raw ? presentEvaluation(raw, q, modelAnswer, lang) : null;
@@ -663,6 +680,7 @@ export function QuizPage() {
     setState('setup');
     setSessionId(null);
     setEarnedBadges([]);
+    setLeftOut([]);
     setQuestions([]);
     setAnswers([]);
     setCurrentQuestion(0);
@@ -690,7 +708,7 @@ export function QuizPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: authHeader },
         body: JSON.stringify({
-          topics: selectedTopics.map(t => t.name),
+          topics: quizTopics.map(t => t.name),
           difficulty,
           questionType,
           questions,
@@ -893,10 +911,8 @@ export function QuizPage() {
                       <ul className="space-y-1">
                         {selectedTopics.map(topic => {
                           const a = conceptAvailability[topic.id];
-                          const ragCount = a?.rag_doc_count;
+                          const passages = a?.passage_count ?? 0;
                           const ibCount = a?.itembank_question_count ?? 0;
-                          const hasRag = (ragCount ?? 0) > 0;
-                          const hasIb = ibCount > 0;
                           return (
                             <li
                               key={topic.id}
@@ -905,41 +921,39 @@ export function QuizPage() {
                             >
                               <span className="text-gray-800 truncate flex-1 mr-2">{topicT.nameOf(topic)}</span>
                               <span className="flex items-center gap-1.5">
-                                <span
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${hasRag ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'}`}
-                                  title={ragCount === null ? t('quiz.noRagFolder') : t('quiz.ragDocsInFolder', { count: String(ragCount) })}
-                                  data-testid={`avail-rag-${topic.id}`}
-                                >
-                                  RAG: {ragCount === null ? '—' : ragCount}
-                                </span>
-                                <span
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${hasIb ? 'bg-blue-100 text-blue-800' : 'bg-gray-200 text-gray-600'}`}
-                                  title={(() => {
-                                    const mcq = a?.itembank_mcq_count ?? 0;
-                                    const open = a?.itembank_open_count ?? 0;
-                                    const split = (mcq > 0 || open > 0) ? ` (${mcq} mcq · ${open} open)` : '';
-                                    return a?.itembank_count_truncated
-                                      ? t('quiz.itemBankAtLeast', { count: String(ibCount), split })
-                                      : t('quiz.itemBankViaMappings', { count: String(ibCount), split });
-                                  })()}
-                                  data-testid={`avail-itembank-${topic.id}`}
-                                >
-                                  IB: {a?.itembank_count_truncated ? `≥${ibCount}` : ibCount}
-                                </span>
-                                <span
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-100 text-violet-800"
-                                  title={t('quiz.llmAlwaysAvailable')}
-                                  data-testid={`avail-llm-${topic.id}`}
-                                >
-                                  LLM
-                                </span>
+                                {a && (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${passages > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'}`}
+                                    data-testid={`avail-passages-${topic.id}`}
+                                  >
+                                    {passages > 0
+                                      ? t('quiz.availability.passages', { passages: String(passages), files: String(a.file_count) })
+                                      : t('quiz.availability.none')}
+                                  </span>
+                                )}
+                                {ibCount > 0 && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-100 text-blue-800"
+                                    title={(() => {
+                                      const mcq = a?.itembank_mcq_count ?? 0;
+                                      const open = a?.itembank_open_count ?? 0;
+                                      const split = (mcq > 0 || open > 0) ? ` (${mcq} mcq · ${open} open)` : '';
+                                      return a?.itembank_count_truncated
+                                        ? t('quiz.itemBankAtLeast', { count: String(ibCount), split })
+                                        : t('quiz.itemBankViaMappings', { count: String(ibCount), split });
+                                    })()}
+                                    data-testid={`avail-itembank-${topic.id}`}
+                                  >
+                                    ItemBank: {a?.itembank_count_truncated ? `≥${ibCount}` : ibCount}
+                                  </span>
+                                )}
                               </span>
                             </li>
                           );
                         })}
                       </ul>
                       <p className="text-[11px] text-gray-500 mt-2">
-                        {t('quiz.ragFolderNote')}
+                        {t('quiz.availability.note')}
                       </p>
                     </div>
                   )}
@@ -958,7 +972,10 @@ export function QuizPage() {
                   return (
                     <button
                       key={qtype}
-                      onClick={() => setQuestionType(qtype)}
+                      onClick={() => {
+                        setQuestionType(qtype);
+                        if (qtype !== 'casus') setNumQuestions(n => Math.min(n, MAX_QUESTIONS[qtype]));
+                      }}
                       className={`text-left p-3 rounded-xl border-2 transition-all ${
                         active
                           ? 'border-cyan-500 bg-cyan-50'
@@ -999,29 +1016,42 @@ export function QuizPage() {
             </div>
 
             {/* NUM QUESTIONS */}
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                {t('quiz.numQuestionsLabel', { n: String(numQuestions) })}
-              </label>
-              <input
-                type="range"
-                min={1}
-                max={questionType === 'mcq' ? 10 : 6}
-                value={numQuestions}
-                onChange={e => setNumQuestions(parseInt(e.target.value))}
-                className="w-full"
-                data-testid="input-num-questions"
-              />
-              <div className="flex justify-between text-xs text-gray-500 mt-1">
-                <span>1</span>
-                <span>{questionType === 'mcq' ? 10 : 6}</span>
+            {questionType === 'casus' ? (
+              <p
+                className={`text-sm rounded-lg border px-3 py-2 ${tooManyForCase ? 'text-amber-800 bg-amber-50 border-amber-200' : 'text-gray-700 bg-gray-50 border-gray-200'}`}
+                data-testid="text-casus-size"
+              >
+                {tooManyForCase
+                  ? t('quiz.casus.tooMany', { max: String(MAX_CASE_CONCEPTS) })
+                  : selectedTopicIds.size === 1
+                    ? t('quiz.casus.sizeOne', { count: String(questionCount) })
+                    : t('quiz.casus.size', { max: String(MAX_CASE_CONCEPTS) })}
+              </p>
+            ) : (
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  {t('quiz.numQuestionsLabel', { n: String(numQuestions) })}
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={MAX_QUESTIONS[questionType]}
+                  value={numQuestions}
+                  onChange={e => setNumQuestions(parseInt(e.target.value))}
+                  className="w-full"
+                  data-testid="input-num-questions"
+                />
+                <div className="flex justify-between text-xs text-gray-500 mt-1">
+                  <span>1</span>
+                  <span>{MAX_QUESTIONS[questionType]}</span>
+                </div>
+                {questionType === 'open' && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    {t('quiz.openQuestionsNote')}
+                  </p>
+                )}
               </div>
-              {questionType !== 'mcq' && (
-                <p className="text-xs text-gray-500 mt-1">
-                  {t('quiz.openQuestionsNote')}
-                </p>
-              )}
-            </div>
+            )}
 
             <div>
               <RAGStatusIndicator strictMode={ragSettings.quiz.rag_strict_mode} />
@@ -1033,7 +1063,7 @@ export function QuizPage() {
 
             {/* Bronnen-mix preview */}
             {(() => {
-              const planned = distributeMix(numQuestions, sourceMix, questionType);
+              const planned = isCase ? { rag: questionCount, itembank: 0, llm: 0 } : distributeMix(numQuestions, sourceMix);
               const items: Array<{ key: QuizSource; n: number }> = [
                 { key: 'rag', n: planned.rag },
                 { key: 'itembank', n: planned.itembank },
@@ -1054,9 +1084,9 @@ export function QuizPage() {
                       </span>
                     ))}
                   </div>
-                  {questionType === 'casus' && sourceMix.pct_itembank > 0 && (
+                  {isCase && (
                     <p className="text-xs text-gray-500 mt-2">
-                      {t('quiz.casusItemBankNote')}
+                      {t('quiz.casus.sourceNote')}
                     </p>
                   )}
                 </div>
@@ -1091,7 +1121,7 @@ export function QuizPage() {
             {/* Telefoon: de knop blijft onderaan in beeld terwijl je door het lange formulier scrolt. */}
             <button
               onClick={handleStartQuiz}
-              disabled={loading || selectedTopicIds.size === 0}
+              disabled={loading || selectedTopicIds.size === 0 || tooManyForCase}
               className="sticky bottom-3 z-10 md:static w-full px-6 py-3 bg-gradient-to-r from-cyan-500 to-cyan-600 text-white font-semibold rounded-xl hover:from-cyan-600 hover:to-cyan-700 transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               data-testid="button-generate-quiz"
             >
@@ -1151,7 +1181,7 @@ export function QuizPage() {
                     )}
                     <button
                       onClick={handleStartQuiz}
-                      disabled={loading || selectedTopicIds.size === 0}
+                      disabled={loading || selectedTopicIds.size === 0 || tooManyForCase}
                       className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed font-medium text-sm"
                       data-testid="button-quiz-retry"
                     >
@@ -1210,7 +1240,7 @@ export function QuizPage() {
   // READY SCREEN
   // ────────────────────────────────────────────────────────────
   if (state === 'ready') {
-    const topicsText = selectedTopics.map(topicT.nameOf).join(', ');
+    const topicsText = quizTopics.map(topicT.nameOf).join(', ');
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="chic-card p-8 space-y-6 text-center">
@@ -1220,9 +1250,16 @@ export function QuizPage() {
           <div>
             <h1 className="text-2xl font-bold text-gray-900 mb-1">{t('quiz.quizReady')}</h1>
             <p className="text-gray-600">
-              {t('quiz.readySubtitleBefore', { count: String(questions.length), type: QUESTION_TYPE_META[questionType].label.toLowerCase() })} <strong>{topicsText}</strong> {t('quiz.readySubtitleAfter', { difficulty: difficultyLabel(difficulty, lang) })}
+              {isCase
+                ? t('quiz.casus.readySubtitleBefore', { count: String(questions.length) })
+                : t('quiz.readySubtitleBefore', { count: String(questions.length), type: QUESTION_TYPE_META[questionType].label.toLowerCase() })} <strong>{topicsText}</strong> {t('quiz.readySubtitleAfter', { difficulty: difficultyLabel(difficulty, lang) })}
             </p>
           </div>
+          {leftOut.length > 0 && (
+            <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-left" data-testid="text-casus-left-out">
+              {t('quiz.casus.leftOut', { names: leftOut.map(topicNameOfOriginal).join(', ') })}
+            </p>
+          )}
           {ragSources.length > 0 && (
             <div className="text-left bg-purple-50 border border-purple-200 rounded-xl p-4">
               <SourceList sources={ragSources} label={t('quiz.basedOnMaterial')} slideWord={t('quiz.slideWord')} pageWord={t('sources.pageWord')} />
@@ -1238,7 +1275,7 @@ export function QuizPage() {
                 : t('quiz.contextStatsNoteTrimmed', { total: String(contextStats.total) })}
             </p>
           )}
-          {verification && (verification.rejected > 0 || verification.repaired > 0) && (
+          {verification && !isCase && (verification.rejected > 0 || verification.repaired > 0) && (
             <p
               className="text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded-md px-3 py-2 text-left"
               data-testid="text-quiz-verification"
@@ -1289,7 +1326,7 @@ export function QuizPage() {
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">{selectedTopics.map(topicT.nameOf).join(', ')}</h1>
+            <h1 className="text-2xl font-bold text-gray-900">{quizTopics.map(topicT.nameOf).join(', ')}</h1>
             <p className="text-gray-600 text-sm">
               {QUESTION_TYPE_META[questionType].label} — {difficultyLabel(difficulty, lang)} {t('quiz.level')}
             </p>
@@ -1330,13 +1367,7 @@ export function QuizPage() {
         </div>
 
         <div className="chic-card p-8 space-y-6">
-          {/* Casus context bovenaan */}
-          {currentQ.type === 'casus' && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-900" data-testid="block-casus-context">
-              <div className="font-semibold mb-1 text-amber-800">{t('quiz.casusLabel')}</div>
-              <p className="whitespace-pre-wrap">{currentQ.context}</p>
-            </div>
-          )}
+          <CaseStory questions={questions} index={currentQuestion} />
 
           {/* Vraagregel */}
           <div className="flex items-start gap-3">
@@ -1497,7 +1528,7 @@ export function QuizPage() {
                   <FreeTextEvaluationBlock evaluation={currentAnswer.evaluation} modelAnswer={(currentQ as OpenQuestion | CasusQuestion).modelAnswer} lang={lang} />
                   <div>
                     <QuizCheckLLMButton
-                      question={currentQ}
+                      question={standaloneQuestion(questions, currentQuestion)}
                       answer={{ type: currentAnswer.type, text: currentAnswer.text, evaluation: currentAnswer.evaluation }}
                       sourceLabel={currentQ.source ? SOURCE_LABELS[currentQ.source] : undefined}
                       sources={ragSources}
@@ -1538,7 +1569,7 @@ export function QuizPage() {
   if (state === 'completed') {
     const percentage = computeScorePercentage(questions, answers);
     const passed = percentage >= 70;
-    const topicsText = selectedTopics.map(topicT.nameOf).join(', ');
+    const topicsText = quizTopics.map(topicT.nameOf).join(', ');
 
     return (
       <div className="max-w-4xl mx-auto space-y-6">
@@ -1742,8 +1773,11 @@ function QuestionReviewCard({ index, question, answer }: { index: number; questi
           {index + 1}
         </div>
         <div className="flex-1 min-w-0">
-          {question.type === 'casus' && (
+          {question.type === 'casus' && !question.step && (
             <p className="text-xs italic text-gray-600 mb-1 whitespace-pre-wrap"><strong>{t('quiz.casusColon')}</strong> {question.context}</p>
+          )}
+          {question.type === 'casus' && question.newInfo && (
+            <p className="text-xs italic text-gray-600 mb-1 whitespace-pre-wrap"><strong>{t('quiz.casus.newInfo')}:</strong> {question.newInfo}</p>
           )}
           <p className="font-semibold text-gray-900 mb-2">{question.question}</p>
           <div className="space-y-1 text-sm">

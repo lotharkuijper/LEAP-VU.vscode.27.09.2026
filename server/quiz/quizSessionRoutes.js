@@ -3,7 +3,8 @@
 //   POST /api/quiz/sessions              quiz samenstellen; voortgang als NDJSON.
 //                                        De browser krijgt de vragen zonder sleutel.
 //   POST /api/quiz/sessions/:id/answer   één antwoord nakijken; het eerste antwoord
-//                                        telt. Pas dan komen antwoord en uitleg mee.
+//                                        telt. Pas dan komen antwoord en uitleg mee,
+//                                        en bij een casus de volgende vraag.
 //   POST /api/quiz/sessions/:id/finish   afronden: poging bewaren (quiz_attempts),
 //                                        badges toekennen (learningBadges.js).
 //
@@ -11,26 +12,29 @@
 // komt de vraag met sleutel terug en wordt er niets bewaard.
 
 import { awardBadges, conceptResults, dayOf, quizBadges } from '../achievements/learningBadges.js';
+import { loadConceptOrder } from '../concepts/conceptOrder.js';
 import { buildLanguageInstruction } from '../i18n/languages.js';
 import { translateServerMessage } from '../i18n/serverI18n.js';
 import { isStaffForCourse, requireAuthUser, userHasCourseAccess } from '../lib/auth.js';
 import { AZURE_CHAT_READY, LLM_NOT_CONFIGURED_MSG, OPENAI_MODEL, chatModelParams, openaiChatCompletion } from '../lib/azureOpenai.js';
-import { courseRagFolderIds } from '../lib/courseData.js';
+import { cachedLeerlijn, courseRagFolderIds } from '../lib/courseData.js';
 import { rejectIfFeatureOff } from '../lib/courseFeatureGate.js';
 import { quizSourcesSchemaReady } from '../lib/schemaFlags.js';
 import { supabaseAdmin } from '../lib/supabase.js';
 import { resolveChatPromptMode } from '../prompts/promptStore.js';
 import { loadCourseContext } from '../rag/courseContext.js';
 import { loadRagSettings } from '../rag/search.js';
+import { MAX_CASE_CONCEPTS } from './caseSize.js';
 import { pickItembankQuestions } from './itembankPick.js';
+import { composeCase } from './quizCase.js';
 import {
   EVALUATE_MAX_TOKENS, EVALUATE_PROMPT_MODE, EVALUATE_TEMPERATURE, MAX_ANSWER_CHARS,
   buildEvaluationPrompt, gradeMcq, gradeNumeric, isNumericQuestion, parseEvaluation,
 } from './quizEvaluate.js';
 import {
-  DIFFICULTIES, QUESTION_TYPES, QUIZ_GENERATION_TEMPERATURE,
+  DIFFICULTIES, GENERATION_MAX_TOKENS, QUESTION_TYPES, QUIZ_GENERATION_TEMPERATURE,
   buildGenerationPrompt, convertItembankMcqQuestion, convertItembankOpenQuestion,
-  generationMaxTokens, parseGeneratedQuestions, publicQuestion, revealQuestion,
+  isFollowUp, openStep, parseGeneratedQuestions, publicQuestion, revealQuestion,
 } from './quizQuestions.js';
 import { MAX_QUESTIONS, composeQuiz, questionForHistory, scoreQuiz } from './quizSession.js';
 import { DEFAULT_MIX, normalizeMix } from './quizSourcesMix.js';
@@ -90,6 +94,19 @@ async function ownSessionOrReject(req, res, auth) {
   return session;
 }
 
+/** De gekozen begrippen in de volgorde van de leerlijn; zonder plek achteraan. Lukt dat niet, dan de gekozen volgorde. */
+async function inCourseOrder(courseId, concepts) {
+  try {
+    const places = await loadConceptOrder({ db: supabaseAdmin, courseId, loadLeerlijn: cachedLeerlijn, courseFolderIds: courseRagFolderIds });
+    const order = new Map(places.map(p => [p.id, p.order]));
+    const at = (c) => order.get(c.id) ?? Number.MAX_SAFE_INTEGER;
+    return [...concepts].sort((a, b) => at(a) - at(b));
+  } catch (err) {
+    console.warn('[quiz/sessions] volgorde van de leerlijn niet geladen:', err?.message || err);
+    return concepts;
+  }
+}
+
 async function loadAnswers(sessionId) {
   const { data } = await supabaseAdmin.from('quiz_session_answers').select('question_index, answer').eq('session_id', sessionId);
   const out = [];
@@ -104,10 +121,15 @@ export function registerQuizSessionRoutes(app) {
     if (!AZURE_CHAT_READY) return res.status(503).json({ error: LLM_NOT_CONFIGURED_MSG });
     const { courseId, conceptIds, difficulty, questionType, numQuestions, chunkIds = [], lang = 'nl', tryout = false } = req.body || {};
     if (typeof courseId !== 'string' || !UUID_RE.test(courseId)) return res.status(400).json({ error: 'courseId is vereist' });
-    if (!isUuidList(conceptIds, 20) || conceptIds.length === 0) return res.status(400).json({ error: 'Kies minstens één onderwerp' });
+    if (!isUuidList(conceptIds, 20) || conceptIds.length === 0 || new Set(conceptIds).size !== conceptIds.length) return res.status(400).json({ error: 'Kies minstens één onderwerp' });
     if (!DIFFICULTIES.includes(difficulty) || !QUESTION_TYPES.includes(questionType)) return res.status(400).json({ error: 'Ongeldige instellingen voor de quiz' });
+    const isCase = questionType === 'casus';
+    // Een tabblad van vóór 2026-12-17 vraagt een aantal casussen en kan geen vervolgvragen tonen.
+    // Mag weg zodra zulke tabbladen niet meer openstaan (begin 2027).
+    if (isCase && numQuestions !== undefined) return res.status(409).json({ error: 'Er is een nieuwe versie van LEAP. Ververs de pagina en probeer het opnieuw.' });
+    if (isCase && conceptIds.length > MAX_CASE_CONCEPTS) return res.status(400).json({ error: 'Kies voor een casus hooguit vijf begrippen' });
     const count = Number(numQuestions);
-    if (!Number.isInteger(count) || count < 1 || count > MAX_QUESTIONS[questionType]) return res.status(400).json({ error: 'Ongeldig aantal vragen' });
+    if (!isCase && (!Number.isInteger(count) || count < 1 || count > MAX_QUESTIONS[questionType])) return res.status(400).json({ error: 'Ongeldig aantal vragen' });
     if (!isUuidList(chunkIds, 200)) return res.status(400).json({ error: 'Ongeldige fragmenten' });
 
     const staff = await isStaffForCourse(auth.user, auth.profile, courseId);
@@ -153,21 +175,27 @@ export function registerQuizSessionRoutes(app) {
       const strict = settings?.quiz?.rag_strict_mode !== false;
       const llm = quizLlm({ user: auth.user, profile: auth.profile, courseId, lang });
       const topics = concepts.map(c => c.name);
-      const result = await composeQuiz({
-        concepts, questionType, count, ragContext: ctx.context, mix,
+      const ask = (prompt, maxTokens) => llm({ prompt, mode: VERIFY_PROMPT_MODE, temperature: VERIFY_TEMPERATURE, maxTokens });
+      const onProgress = (p) => emit({ type: 'progress', ...p });
+      const ordered = isCase ? await inCourseOrder(courseId, concepts) : concepts;
+      const result = isCase ? await composeCase({
+        concepts: ordered, difficulty, ragContext: ctx.context, lang, ask, onProgress,
+        write: (prompt, maxTokens) => llm({ prompt, mode: 'quiz_generate_strict', temperature: QUIZ_GENERATION_TEMPERATURE, maxTokens }),
+      }) : await composeQuiz({
+        concepts, count, ragContext: ctx.context, mix,
         generate: async (source, n) => parseGeneratedQuestions(await llm({
           prompt: buildGenerationPrompt({ topics, difficulty, questionType, count: n, ragContext: source === 'rag' ? ctx.context : undefined, strict: source === 'rag' && strict, lang }),
           mode: source === 'rag' ? (strict ? 'quiz_generate_strict' : 'quiz_generate_blended') : 'quiz_generate_creative',
           temperature: QUIZ_GENERATION_TEMPERATURE,
-          maxTokens: generationMaxTokens(questionType),
+          maxTokens: GENERATION_MAX_TOKENS,
         }), questionType),
         pickItembank: async (n) => (await pickItembankQuestions({ courseId, conceptIds, limit: n, questionType }))
           .map(q => (q.type === 'open' ? convertItembankOpenQuestion(q) : convertItembankMcqQuestion(q))),
-        ask: (prompt, maxTokens) => llm({ prompt, mode: VERIFY_PROMPT_MODE, temperature: VERIFY_TEMPERATURE, maxTokens }),
-        onProgress: (p) => emit({ type: 'progress', ...p }),
+        ask,
+        onProgress,
       });
       const contextStats = { used: ctx.usedChunks, total: ctx.totalChunks, charTrimmed: ctx.charTrimmed };
-      const base = { type: 'done', status: result.status, counts: result.counts, verification: result.verification, contextStats };
+      const base = { type: 'done', status: result.status, counts: result.counts, verification: result.verification, contextStats, leftOut: result.leftOut || [] };
       if (result.status !== 'ok') return emit(base);
       if (tryout === true) return emit({ ...base, questions: result.questions.map(questionForHistory) });
 
@@ -175,8 +203,10 @@ export function registerQuizSessionRoutes(app) {
       void supabaseAdmin.from('quiz_sessions').delete().eq('user_id', auth.user.id).eq('status', 'active')
         .lt('created_at', new Date(Date.now() - STALE_SESSION_MS).toISOString())
         .then(({ error }) => { if (error) console.warn('[quiz] opruimen mislukt:', error.message); });
+      // Begrippen die niet in de casus pasten, horen niet bij deze quiz.
+      const used = isCase ? ordered.filter(c => result.questions.some(q => q.conceptId === c.id)) : concepts;
       const { data: session, error: sErr } = await supabaseAdmin.from('quiz_sessions').insert({
-        user_id: auth.user.id, course_id: courseId, concept_ids: conceptIds, topics,
+        user_id: auth.user.id, course_id: courseId, concept_ids: used.map(c => c.id), topics: used.map(c => c.name),
         difficulty, question_type: questionType, questions: result.questions,
       }).select('id').single();
       if (sErr) throw new Error(sErr.message);
@@ -200,7 +230,8 @@ export function registerQuizSessionRoutes(app) {
     const q = Number.isInteger(index) ? session.questions[index] : null;
     if (!q) return res.status(400).json({ error: 'Onbekende vraag' });
 
-    const reply = (answer) => res.json({ answer, reveal: revealQuestion(q) });
+    const reply = (answer) => res.json({ answer, reveal: revealQuestion(q), next: openStep(session.questions, index) });
+    if (isFollowUp(q) && !(await loadAnswers(session.id))[index - 1]) return res.status(409).json({ error: 'Beantwoord eerst de vorige vraag' });
     const { data: existing } = await supabaseAdmin.from('quiz_session_answers').select('answer')
       .eq('session_id', session.id).eq('question_index', index).maybeSingle();
     if (existing) return reply(existing.answer);

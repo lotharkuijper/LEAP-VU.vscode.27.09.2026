@@ -65,32 +65,6 @@ export async function getRAGEnabledFolders(
   }
 }
 
-// Haal de primaire RAG-folders op die docenten aan een set begrippen hebben
-// gekoppeld. Wordt door searchRelevantChunksWithStats gebruikt om eerst binnen
-// die folders te zoeken voordat het terugvalt op de bredere cursus-mappen.
-async function fetchPrimaryRagFolders(
-  courseId: string,
-  conceptIds: string[],
-): Promise<string[]> {
-  if (!conceptIds || conceptIds.length === 0) return [];
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`;
-    const res = await fetch('/api/quiz/primary-rag-folders', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ courseId, conceptIds }),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.folderIds) ? data.folderIds : [];
-  } catch (err) {
-    console.warn('[RAG] Primaire folders ophalen mislukt:', err);
-    return [];
-  }
-}
-
 // Task #243: haal de bij extractie opgeslagen bewijsfragmenten voor een begrip
 // op. Deze dienen in "Ik leg uit" als gegarandeerde basis-context uit het
 // cursusmateriaal, onafhankelijk van de live RAG-zoekopdracht. Faalt stil
@@ -170,7 +144,6 @@ export async function searchRelevantChunksWithStats(
   userRole: 'student' | 'docent' | 'admin' = 'admin',
   courseId?: string | null,
   expansion?: QueryExpansionOptions & { enabled?: boolean },
-  conceptIds?: string[],
 ): Promise<RAGSearchStats> {
   const baseStats: RAGSearchStats = {
     chunks: [],
@@ -244,14 +217,7 @@ export async function searchRelevantChunksWithStats(
       ? ragEnabledFolders
       : ragEnabledFolders.filter((id) => accessibleFolderIds.includes(id));
 
-    // Primaire RAG-folders per begrip (Task #57). Wanneer concepten gekoppeld
-    // zijn aan een specifieke folder, geven we die voorrang. Pas als daar geen
-    // bruikbare hits zijn, vallen we terug op de bredere allowedFolderIds.
-    const primaryFolderIds = (conceptIds && conceptIds.length > 0 && courseId)
-      ? (await fetchPrimaryRagFolders(courseId, conceptIds)).filter((id) => allowedFolderIds.includes(id))
-      : [];
-
-    console.log(`[RAG] Allowed folder IDs: ${allowedFolderIds.length}, primary folders: ${primaryFolderIds.length}`);
+    console.log(`[RAG] Allowed folder IDs: ${allowedFolderIds.length}`);
 
     // Scope de kandidaten op documentniveau VÓÓR de LIMIT (Task #394): zonder
     // filter trekt match_document_chunks een globale top-N over de hele corpus,
@@ -308,8 +274,6 @@ export async function searchRelevantChunksWithStats(
       .in('id', allChunks.map((c: { document_id: string }) => c.document_id))
       .eq('bucket', STORAGE_CONFIG.buckets.RAG_SOURCES);
 
-    const docFolderById = new Map((documents || []).map((d) => [d.id, d.folder_id]));
-
     const allowedDocIds = new Set(
       documents
         ?.filter((doc) => {
@@ -319,25 +283,8 @@ export async function searchRelevantChunksWithStats(
         .map((doc) => doc.id) || []
     );
 
-    const inAllowedFolders = (allChunks as Array<{ id: string; document_id: string; content: string; document_title: string; similarity: number; metadata: unknown }>)
+    const workingSet = (allChunks as Array<{ id: string; document_id: string; content: string; document_title: string; similarity: number; metadata: unknown }>)
       .filter((chunk) => allowedDocIds.has(chunk.document_id));
-
-    // Voorrang aan chunks uit primaire folders zodra die voldoende hits opleveren.
-    let workingSet = inAllowedFolders;
-    if (primaryFolderIds.length > 0) {
-      const primarySet = new Set(primaryFolderIds);
-      const primaryChunks = inAllowedFolders.filter((c) => {
-        const f = docFolderById.get(c.document_id);
-        return f && primarySet.has(f);
-      });
-      const primaryAboveThreshold = primaryChunks.filter((c) => c.similarity >= matchThreshold);
-      if (primaryAboveThreshold.length >= Math.min(matchCount, 2)) {
-        workingSet = primaryChunks;
-        console.log(`[RAG] Primaire folder-set gebruikt (${primaryChunks.length} kandidaten, ${primaryAboveThreshold.length} ≥ drempel)`);
-      } else {
-        console.log(`[RAG] Primaire folder-set onvoldoende (${primaryAboveThreshold.length} hits) — fallback naar brede set.`);
-      }
-    }
 
     const maxAllowed = workingSet.length > 0
       ? Math.max(...workingSet.map((c) => c.similarity))
@@ -386,29 +333,6 @@ export async function searchRelevantChunksWithStats(
     console.error('[RAG] Unexpected error in searchRelevantChunksWithStats:', error);
     return baseStats;
   }
-}
-
-export async function searchRelevantChunks(
-  query: string,
-  matchThreshold: number = 0.7,
-  matchCount: number = 5,
-  moduleType?: 'general' | 'explain' | 'project' | 'quiz',
-  userRole: 'student' | 'docent' | 'admin' = 'admin',
-  courseId?: string | null,
-  expansion?: QueryExpansionOptions & { enabled?: boolean },
-  conceptIds?: string[],
-): Promise<DocumentChunk[]> {
-  const stats = await searchRelevantChunksWithStats(
-    query,
-    matchThreshold,
-    matchCount,
-    moduleType,
-    userRole,
-    courseId,
-    expansion,
-    conceptIds,
-  );
-  return stats.chunks;
 }
 
 export async function checkRAGAvailability(): Promise<{

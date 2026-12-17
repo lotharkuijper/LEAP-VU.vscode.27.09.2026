@@ -28,6 +28,10 @@ export interface PublicQuestion {
   source: QuizSource | null;
   options?: string[];
   context?: string;
+  step?: number;
+  newInfo?: string;
+  /** Vervolgvraag van een casus die pas opengaat na het vorige antwoord; `question` is dan leeg. */
+  locked?: boolean;
   extype?: string;
 }
 
@@ -39,6 +43,8 @@ export interface QuizSessionResult {
   counts: MixCounts;
   verification: VerificationSummary;
   contextStats: { used: number; total: number; charTrimmed: boolean };
+  /** Begrippen die niet in de casus pasten (namen zoals opgeslagen). */
+  leftOut: string[];
 }
 
 export type QuizAnswer =
@@ -63,7 +69,7 @@ async function failure(res: Response): Promise<LLMError> {
 export function fromPublicQuestion(q: PublicQuestion): QuizQuestion {
   const source = q.source || undefined;
   if (q.type === 'mcq') return { type: 'mcq', question: q.question, options: q.options || [], correctAnswer: -1, explanation: '', source };
-  if (q.type === 'casus') return { type: 'casus', context: q.context || '', question: q.question, modelAnswer: '', rubric: '', source };
+  if (q.type === 'casus') return { type: 'casus', context: q.context || '', step: q.step, newInfo: q.newInfo, question: q.question, modelAnswer: '', rubric: '', source };
   return { type: 'open', question: q.question, modelAnswer: '', rubric: '', source, extype: q.extype };
 }
 
@@ -77,7 +83,8 @@ export async function startQuizSession(
     conceptIds: string[];
     difficulty: 'easy' | 'medium' | 'hard';
     questionType: QuestionType;
-    numQuestions: number;
+    /** Niet bij een casus: die krijgt één vraag per begrip. */
+    numQuestions?: number;
     chunkIds: string[];
     tryout?: boolean;
   },
@@ -112,6 +119,7 @@ export async function startQuizSession(
         counts: event.counts || { rag: 0, itembank: 0, llm: 0 },
         verification: event.verification || { accepted: 0, repaired: 0, rejected: 0, failed: 0 },
         contextStats: event.contextStats || { used: 0, total: 0, charTrimmed: false },
+        leftOut: event.leftOut || [],
       };
     }
     // 'ping' houdt de verbinding open.
@@ -138,12 +146,12 @@ export async function startQuizSession(
 /** Revealed: wat de server na het antwoord over de vraag vrijgeeft. */
 export type QuestionReveal = { correctAnswer: number; explanation: string } | { modelAnswer: string; rubric: string };
 
-/** Eén antwoord laten nakijken. Het eerste antwoord op een vraag telt. */
+/** Eén antwoord laten nakijken. Het eerste antwoord op een vraag telt. Bij een casus komt de volgende vraag mee. */
 export async function answerQuizQuestion(
   sessionId: string,
   index: number,
   answer: { selectedIndex: number } | { text: string },
-): Promise<{ answer: QuizAnswer; reveal: QuestionReveal }> {
+): Promise<{ answer: QuizAnswer; reveal: QuestionReveal; next?: PublicQuestion | null }> {
   const res = await fetch(`/api/quiz/sessions/${encodeURIComponent(sessionId)}/answer`, {
     method: 'POST',
     headers: await headers(),

@@ -21,7 +21,7 @@
  * `ask(prompt, maxTokens)` roept het taalmodel aan en geeft de tekst terug.
  */
 
-import { checkQuestionStructure, extractJSON } from './quizQuestions.js';
+import { caseText, checkQuestionStructure, extractJSON } from './quizQuestions.js';
 
 export const MAX_REPAIR_ROUNDS = 3;
 export const VERIFY_TEMPERATURE = 0.1;
@@ -37,7 +37,7 @@ const LETTERS = ['A', 'B', 'C', 'D'];
 /** De vraag zoals een student hem ziet: zonder antwoord, uitleg of rubric. */
 export function blindQuestionText(q) {
   if (q.type === 'mcq') return `${q.question}\n${q.options.map((o, i) => `${LETTERS[i]}. ${o}`).join('\n')}`;
-  if (q.type === 'casus') return `Casus:\n${q.context}\n\nVraag:\n${q.question}`;
+  if (q.type === 'casus') return `Casus:\n${caseText(q)}\n\nVraag:\n${q.question}`;
   return q.question;
 }
 
@@ -49,7 +49,7 @@ function courseBlock(ragContext, topics) {
 const PERSONA = `Je bent een zeer kritische toetsdeskundige én expert in het vakgebied van deze cursus, zoals dat vakgebied in het meegeleverde cursusmateriaal is vastgelegd. Je laat geen vage, dubbelzinnige, onjuiste, niet-toetsbare of niet bij de cursus passende vraag door. Tegelijk ben je constructief: een vraag die bijna goed is, verbeter je zodat hij wél bruikbaar is.`;
 
 // Interne velden (bron, begrip) horen niet in de vraag die het model beoordeelt.
-const forModel = ({ source: _s, conceptId: _c, ...q }) => q;
+const forModel = ({ source: _s, conceptId: _c, step: _n, ...q }) => q;
 
 export function buildSolvePrompt(q, ragContext, topics) {
   const answerSpec = q.type === 'mcq'
@@ -115,7 +115,7 @@ Kies één oordeel:
 - "minor": antwoord en feedback zijn inhoudelijk juist en de vraag past bij de cursus, maar iets kan beter (formulering, rubric sluit niet helemaal aan op de vraag, feedback onvolledig). De vraag is ook zonder verbetering bruikbaar.
 - "major": duidelijke discrepantie — ander antwoord, onjuiste of tegenstrijdige feedback, dubbelzinnige vraag, meerdere juiste opties, of stof die niet in het cursusmateriaal aan de orde komt.
 
-Bij "minor" of "major": lever in "repairedQuestion" een volledig verbeterde vraag met exact dezelfde JSON-velden en hetzelfde "type" als het origineel, in dezelfde taal als het origineel. Verander zo weinig mogelijk: los precies de gevonden problemen op, zodat vraag, antwoord en feedback kloppen en de vraag over de stof uit het cursusmateriaal gaat. Alleen als de vraag echt niet te redden is, zet je "repairedQuestion" op null.
+Bij "minor" of "major": lever in "repairedQuestion" een volledig verbeterde vraag met exact dezelfde JSON-velden en hetzelfde "type" als het origineel, in dezelfde taal als het origineel. Verander zo weinig mogelijk: los precies de gevonden problemen op, zodat vraag, antwoord en feedback kloppen en de vraag over de stof uit het cursusmateriaal gaat. Alleen als de vraag echt niet te redden is, zet je "repairedQuestion" op null.${Number.isInteger(q.step) ? '\nDeze vraag is één stap uit een casus: "context", "earlierInfo" en "newInfo" liggen vast, en de vraag mag niet naar andere vragen verwijzen.' : ''}
 
 Geef ALLEEN JSON (geen markdown-codeblok):
 {
@@ -169,7 +169,7 @@ const isTransient = (e) => (typeof e?.status === 'number'
   : true);
 
 /** Taalmodel met één herkansing bij een tijdelijke fout of een leeg antwoord. */
-async function askWithRetry(ask, prompt, maxTokens) {
+export async function askWithRetry(ask, prompt, maxTokens) {
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -237,7 +237,9 @@ export async function verifyGeneratedQuestion(question, { ragContext, topics, as
     }
     // Type, bron en begrip blijven; de verbeterde versie gaat opnieuw door de controle.
     onRepair?.();
-    current = { ...current, ...compare.repairedQuestion, type: current.type, source: current.source, conceptId: current.conceptId };
+    // Bij een vervolgvraag liggen ook het verhaal en de informatie vast: de andere vragen bouwen daarop.
+    const { type, source, conceptId, step, context, earlierInfo, newInfo } = current;
+    current = { ...current, ...compare.repairedQuestion, type, source, conceptId, ...(Number.isInteger(step) ? { step, context, earlierInfo, newInfo } : {}) };
   }
   if (usable) return acceptUsable(`kleine onvolkomenheid: ${lastReason}`);
   return { status: 'rejected', question: null, reason: lastReason || 'onbekend', kind: 'quality' };
