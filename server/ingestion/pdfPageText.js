@@ -17,9 +17,10 @@ function loadPdfjs() {
 /**
  * Extraheert per pagina de tekst uit een PDF-buffer.
  * @param {Buffer|Uint8Array} pdfBuffer
+ * @param {{ keepLines?: boolean }} [options] keepLines: regelovergangen behouden
  * @returns {Promise<string[]>} één string per pagina (1-based volgorde).
  */
-export async function extractPdfPageTexts(pdfBuffer) {
+export async function extractPdfPageTexts(pdfBuffer, { keepLines = false } = {}) {
   const pdfjs = await loadPdfjs();
   // Eigen Uint8Array-kopie: pdfjs neemt de buffer in beheer (detach), dus geef
   // nooit de gedeelde Node-Buffer rechtstreeks mee.
@@ -38,8 +39,8 @@ export async function extractPdfPageTexts(pdfBuffer) {
       const page = await pdf.getPage(pageNum);
       const textContent = await page.getTextContent();
       const pageText = textContent.items
-        .map((item) => (typeof item.str === 'string' ? item.str : ''))
-        .join(' ');
+        .map((item) => (typeof item.str === 'string' ? item.str : '') + (keepLines && item.hasEOL ? '\n' : ''))
+        .join(keepLines ? '' : ' ');
       pages.push(pageText);
       page.cleanup();
     }

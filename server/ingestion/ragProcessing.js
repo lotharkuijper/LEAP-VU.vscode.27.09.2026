@@ -380,7 +380,7 @@ export async function processPlainRagDocument(doc, openaiKey, deps = {}) {
         // PDF betrouwbaar via pdf.js (per pagina). officeparser leverde op
         // sommige PDF's stil bijna niets op; pdf.js geeft echte tekst én laat
         // ons paginanummers koppelen. Bij een leeg/mislukt pdf.js-resultaat
-        // vallen we terug op officeparser zodat oudere paden blijven werken.
+        // vallen we terug op de platte tekst (parseOfficeAsync), zonder pagina's.
         if (typeof extractPdfPageTexts === 'function') {
           try {
             const pages = await extractPdfPageTexts(buffer);
@@ -390,7 +390,7 @@ export async function processPlainRagDocument(doc, openaiKey, deps = {}) {
               paged = true;
             }
           } catch (err) {
-            log(`[process-rag] doc=${documentId} pdf.js-extractie mislukt, terugval op officeparser: ${err.message}`);
+            log(`[process-rag] doc=${documentId} pdf.js-extractie mislukt, terugval op platte tekst: ${err.message}`);
           }
         }
         if (!paged) {
