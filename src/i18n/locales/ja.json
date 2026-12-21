@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "少なくとも1つの項目を選んでください。",
   "material.book.error.busy": "本はすでに処理中です。数分後にもう一度試して。",
   "material.book.error.failed": "本を読み込めませんでした。もう一度試して。",
+  "material.book.someFailed": "失敗しました: {list}。後で同じファイルを使って、これらの項目をもう一度試してね。",
   "material.files.transcribing": "文字起こし中：{n}ページ完了",
   "material.files.uncertainPages": "このファイルの{pages}ページを確認してください。そのページでは、各ラウンドで数式について一致しなかったか、テキストが欠けています。",
   "material.youtube.intro": "LEAPは、動画内で話されている内容を、ドキュメントのテキストと同じように使用します。チャットでは、学生に動画内の該当する時点への参照が表示されます。画面に映っているだけの内容は、LEAPが自動では補足しません。その場合は、学生を動画へ案内します。",

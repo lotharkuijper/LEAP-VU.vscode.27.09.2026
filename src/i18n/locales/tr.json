@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "En az bir bölüm seç.",
   "material.book.error.busy": "Zaten bir kitap işleniyor. Birkaç dakika sonra tekrar dene.",
   "material.book.error.failed": "Kitap içe aktarılamadı. Tekrar dene.",
+  "material.book.someFailed": "Başarısız oldu: {list}. Bu bölümleri daha sonra aynı dosyayla tekrar dene.",
   "material.files.transcribing": "yazıya aktarılıyor: {n} sayfa hazır",
   "material.files.uncertainPages": "Bu dosyanın {pages}. sayfasını kontrol et: turlarda bir formül üzerinde anlaşma sağlanamadı ya da metin eksik.",
   "material.youtube.intro": "LEAP, bir belgede yer alan metin gibi videoda söylenenleri de kullanır. Sohbette öğrenciye videodaki doğru ana yönlendiren bir referans verilir. Yalnızca görüntüde görülenleri LEAP kendisi doldurmaz: bunun için öğrenciyi videoya yönlendirir.",

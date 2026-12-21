@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Pilih setidaknya satu bagian.",
   "material.book.error.busy": "Sebuah buku sedang diproses. Coba lagi dalam beberapa menit.",
   "material.book.error.failed": "Buku tidak dapat dimuat. Coba lagi.",
+  "material.book.someFailed": "Tidak berhasil: {list}. Coba lagi bagian-bagian tersebut nanti dengan file yang sama.",
   "material.files.transcribing": "sedang ditranskripsi: {n} halaman selesai",
   "material.files.uncertainPages": "Periksa halaman {pages} dari file ini: proses-proses tidak sepakat tentang sebuah rumus, atau ada teks yang hilang.",
   "material.youtube.intro": "LEAP menggunakan apa yang dikatakan dalam video, sama seperti teks dalam dokumen. Di chat, mahasiswa akan mendapat rujukan ke momen yang tepat dalam video. Hal yang hanya terlihat di layar tidak diisi sendiri oleh LEAP: LEAP akan mengarahkan mahasiswa ke video.",

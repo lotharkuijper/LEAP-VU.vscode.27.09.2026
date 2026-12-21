@@ -287,6 +287,15 @@ describe('de routes voor een boek', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/bucket rule/);
     expect((await s.confirm(body.token, body.chapters)).code).toBe(200);
   });
+  it('lukt één hoofdstuk niet, dan worden de andere toch aangemaakt', async () => {
+    const s = await setup({ failUploadAt: 1 });
+    const { body } = await s.upload(await makePdf(31)); // geen bladwijzers: twee blokken
+    expect(body.chapters).toHaveLength(2);
+    const res = await s.confirm(body.token, body.chapters);
+    expect(res.code).toBe(200);
+    expect(res.body.documents).toHaveLength(1);
+    expect(res.body.failed).toEqual([body.chapters[0].title]);
+  });
 });
 
 describe('grenzen', () => {
