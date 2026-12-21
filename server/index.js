@@ -31,6 +31,7 @@ import {
   detectDocumentsContentHash,
   detectQuizAttemptsSchema,
   detectQuizSourcesSchema,
+  detectDocumentTranscription,
   detectWebSources,
 } from './lib/schemaFlags.js';
 import { PORT, resolveAppBaseUrl } from './lib/serverUrls.js';
@@ -231,6 +232,7 @@ if (process.env.NODE_ENV !== 'test') {
     detectConceptEvidenceSchema();
     detectDocumentsContentHash();
     detectWebSources();
+    detectDocumentTranscription();
     {
       // Documentviewer (docx/pptx → pdf) en paginanummers bij Word-bronnen hebben
       // LibreOffice nodig; zonder valt de viewer terug op alleen tekst.

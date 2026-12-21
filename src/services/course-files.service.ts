@@ -20,6 +20,8 @@ export interface CourseFile {
   url?: string | null;
   /** Websitebron waar deze pagina bij hoort (null = losse pagina of geen migratie). */
   webSourceId?: string | null;
+  /** Overgetypt ingelezen pdf (boek of pdf met formules): voortgang en onzekere pagina's van dit bestand. */
+  transcription?: { pagesDone: number; uncertainPages: number[] } | null;
   folderName: string | null;
   purpose: Purpose;
   purposeConfirmed: boolean;
@@ -286,3 +288,44 @@ export const fetchLeerlijnProposal = (courseId: string) =>
 
 export const saveLeerlijn = (courseId: string, body: { units: Array<{ key: string; title: string; position: number }>; assignments: Array<{ documentId: string; unitKey: string }> }) =>
   request<{ ok: true }>(`/api/admin/courses/${courseId}/leerlijn`, { method: 'PUT', body: JSON.stringify(body) });
+
+// ── Een boek per hoofdstuk inlezen (server/documents/bookRoutes.js) ──────────
+export const BOOK_MAX_BYTES = 200 * 1024 * 1024;
+
+export interface BookChapter { title: string; start: number; end: number; on: boolean }
+export interface BookProposal {
+  token: string;
+  filename: string;
+  pages: number;
+  title: string | null;
+  /** outline: uit de bladwijzers van de pdf; blocks: vaste blokken (geen bladwijzers). */
+  source: 'outline' | 'blocks';
+  chapters: BookChapter[];
+}
+
+/** Upload het boek; LEAP stelt een indeling in hoofdstukken voor. onProgress: 0..1. */
+export async function uploadBook(courseId: string, file: File, onProgress: (share: number) => void): Promise<BookProposal> {
+  const headers = await authHeaders(false);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/admin/course-files/${courseId}/books?filename=${encodeURIComponent(file.name)}`);
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.setRequestHeader('Content-Type', 'application/pdf');
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let body: { error?: string; code?: string } & Partial<BookProposal> = {};
+      try { body = JSON.parse(xhr.responseText || '{}'); } catch { /* geen JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as BookProposal);
+      else reject(new CourseFilesError(body.error || `HTTP ${xhr.status}`, body.code || (xhr.status === 413 ? 'bookTooBig' : undefined)));
+    };
+    xhr.onerror = () => reject(new CourseFilesError('Netwerkfout'));
+    xhr.send(file);
+  });
+}
+
+/** Lees de gekozen hoofdstukken in; elk wordt een eigen bestand dat overgetypt wordt. */
+export const confirmBook = (courseId: string, token: string, chapters: Array<Pick<BookChapter, 'on' | 'title'>>) =>
+  request<{ documents: Array<{ id: string; title: string; pages: number }> }>(`/api/admin/course-files/${courseId}/books/${token}`, {
+    method: 'POST',
+    body: JSON.stringify({ chapters }),
+  });

@@ -56,3 +56,19 @@ export async function removeStorageObjects({ supabaseAdmin, pgPool }, objects) {
   }
   return failed;
 }
+
+// Leerstof gaat naar een opslag die alleen pdf, Word, PowerPoint en platte tekst
+// aanneemt: dan telt het type dat bij de extensie hoort, niet wat de browser
+// meestuurt (text/markdown, of niets).
+const STORAGE_MIME_BY_EXT = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+  md: 'text/plain',
+};
+export const storageMime = (ext, browserMime) => STORAGE_MIME_BY_EXT[ext] || browserMime || 'application/octet-stream';
+
+/** Een bestandsnaam die veilig in een opslagpad past. */
+export const safeFileName = (name, fallback = 'bestand', max = 200) =>
+  String(name || fallback).replace(/[^a-zA-Z0-9._\- ]/g, '_').slice(0, max);

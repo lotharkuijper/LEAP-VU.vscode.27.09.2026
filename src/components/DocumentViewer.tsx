@@ -742,7 +742,13 @@ export function DocumentViewer({ documentId, title, lang, onClose, onContextChan
               {t('docViewer.quoteToChat')}
             </button>
           )}
-          {!loading && !error && textPages !== null && (
+          {/* Markdown (bijv. lesstof met formules): opgemaakt, met KaTeX voor $…$ en $$…$$. */}
+          {!loading && !error && textPages !== null && meta?.sourceType === 'md' && (
+            <div className="rounded-lg bg-white p-4 shadow-sm" data-testid="text-viewer-markdown">
+              <MarkdownMessage content={textPages[page - 1] || ''} style={{ fontSize: `${0.875 * zoom}rem` }} />
+            </div>
+          )}
+          {!loading && !error && textPages !== null && meta?.sourceType !== 'md' && (
             <pre className="whitespace-pre-wrap break-words rounded-lg bg-white p-4 font-mono text-gray-800 shadow-sm" style={{ fontSize: `${0.875 * zoom}rem` }} data-testid="text-viewer-content">
               {textPages[page - 1]}
             </pre>

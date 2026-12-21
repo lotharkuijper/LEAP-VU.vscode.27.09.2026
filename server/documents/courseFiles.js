@@ -29,8 +29,9 @@ import {
 import { computeTeacherFolderScope } from '../rag/documentScope.js';
 import { EMBEDDINGS_RATE_LIMIT_MSG } from '../lib/embeddingsRetry.js';
 import { conceptRegenKey, docMutationKey, writeKeyValue } from '../lib/keyValue.js';
-import { createDocumentReader } from './documentReader.js';
-import { removeStorageObjects, storageObjectsOf } from './documentStorage.js';
+import { createDocumentReader, resumeTranscriptions } from './documentReader.js';
+import { removeStorageObjects, safeFileName, storageMime, storageObjectsOf } from './documentStorage.js';
+import { registerBookRoutes } from './bookRoutes.js';
 
 /**
  * Meerdere bestanden tegelijk verwijderen (2026-10-18). Vanaf dit aantal moet de
@@ -60,7 +61,7 @@ const PURPOSE_FOLDERS = {
 const RAG_PROCESSABLE_EXT = new Set(['pdf', 'docx', 'pptx', 'txt', 'md']);
 
 const extOf = (doc) => String(doc?.file_type || doc?.filename?.split('.').pop() || '').toLowerCase().replace(/^\./, '');
-const safeName = (n) => String(n || 'bestand').replace(/[^a-zA-Z0-9._\- ]/g, '_');
+const safeName = (n) => safeFileName(n);
 
 /**
  * Pure planning van een doelwijziging. Geeft aan welke fysieke stappen nodig
@@ -188,6 +189,8 @@ export function registerCourseFilesRoutes(app, deps) {
   // Is de migratie 20260926100000_web_sources toegepast? Zonder die tabel werkt
   // alles zoals voorheen: webpagina's staan als losse bestanden in de lijst.
   const webSourcesReady = () => (typeof deps.webSourcesReady === 'function' ? deps.webSourcesReady() : false);
+  // Is de migratie 20261221100000_document_transcription toegepast (overgetypte pdf's, boeken)?
+  const transcriptionReady = () => (typeof deps.transcriptionReady === 'function' ? deps.transcriptionReady() : false);
 
   async function requireStaff(req, res) {
     const auth = await requireAuthUser(req, res);
@@ -417,12 +420,24 @@ export function registerCourseFilesRoutes(app, deps) {
     };
   }
 
+  /** Overgetypte documenten: hoeveel pagina's klaar zijn en welke onzeker. */
+  async function transcriptStats(docIds) {
+    const out = new Map(docIds.map(id => [id, { pagesDone: 0, uncertainPages: [] }]));
+    if (!docIds.length) return out;
+    const { rows } = await pgPool.query(
+      `SELECT document_id, count(*)::int AS done, coalesce(array_agg(page ORDER BY page) FILTER (WHERE uncertain), '{}') AS uncertain
+         FROM document_page_transcripts WHERE document_id = ANY($1) GROUP BY document_id`, [docIds]);
+    for (const r of rows) out.set(r.document_id, { pagesDone: r.done, uncertainPages: r.uncertain });
+    return out;
+  }
+
   async function listFiles(courseId) {
     const scope = await courseScope(courseId);
     const folderIds = [...scope.ids];
     const withSources = webSourcesReady();
     const cols = 'id, title, filename, file_path, file_type, file_size, folder_id, bucket, mime_type, purpose, purpose_confirmed_at, processing_status, total_chunks, created_at'
-      + (withSources ? ', web_source_id' : '');
+      + (withSources ? ', web_source_id' : '')
+      + (transcriptionReady() ? ', read_mode' : '');
     const { data: docs, error } = folderIds.length
       ? await supabaseAdmin.from('documents')
         .select(cols)
@@ -439,6 +454,7 @@ export function registerCourseFilesRoutes(app, deps) {
         .select('document_id, content').in('document_id', unconfirmedRag).eq('chunk_index', 0);
       for (const c of first || []) samples.set(c.document_id, (c.content || '').slice(0, 3000));
     }
+    const transcribed = await transcriptStats(own.filter(d => d.read_mode === 'transcribe').map(d => d.id));
     const files = own.map(d => {
       const folder = scope.byId.get(d.folder_id);
       const purpose = effectivePurpose(d, folder);
@@ -455,6 +471,7 @@ export function registerCourseFilesRoutes(app, deps) {
         isWeb: d.file_type === 'web',
         url: d.file_type === 'web' ? d.file_path || null : null,
         webSourceId: d.web_source_id || null,
+        transcription: transcribed.get(d.id) || null,
         folderName: folder?.name || null,
         purpose,
         purposeConfirmed: !!d.purpose_confirmed_at,
@@ -497,7 +514,7 @@ export function registerCourseFilesRoutes(app, deps) {
     try {
       const buffer = Buffer.from(base64Data, 'base64');
       const ext = String(filename.split('.').pop() || '').toLowerCase();
-      const mime = mimeType || getFileMimeType(ext);
+      const mime = storageMime(ext, mimeType);
 
       if (purpose === 'project') {
         if (!projectId) return res.status(400).json({ error: 'Kies een project', code: 'projectRequired' });
@@ -752,7 +769,7 @@ export function registerCourseFilesRoutes(app, deps) {
       }
 
       const buffer = Buffer.from(base64Data, 'base64');
-      const mime = mimeType || getFileMimeType(ext);
+      const mime = storageMime(ext, mimeType);
       const file = {
         filename,
         // Een zelfgekozen titel blijft; een titel die de bestandsnaam was, gaat mee.
@@ -1018,4 +1035,12 @@ export function registerCourseFilesRoutes(app, deps) {
       return res.status(500).json({ error: err.message });
     }
   });
+
+  // Een boek per hoofdstuk inlezen (bookRoutes.js).
+  registerBookRoutes(app, { supabaseAdmin, pgPool, requireStaff, ensureCourseRagFolder, courseName, reader, markDocsChanged, transcriptionReady });
+  // Na een herstart gaan onderbroken overgetypte documenten verder, zodra vaststaat dat de migratie er is.
+  deps.transcriptionDetected?.then((ready) => {
+    if (ready && pgPool) return resumeTranscriptions({ pgPool, reader });
+    return undefined;
+  }).catch(err => console.warn('[transcribe] hervatten mislukt:', err?.message || err));
 }

@@ -40,7 +40,7 @@ import {
   chatModelParams,
   openaiChatCompletion,
 } from '../lib/azureOpenai.js';
-import { webSourcesAvailable } from '../lib/schemaFlags.js';
+import { transcriptionAvailable, transcriptionDetected, webSourcesAvailable } from '../lib/schemaFlags.js';
 import { SUPERUSER_EMAIL, pgPool, supabaseAdmin } from '../lib/supabase.js';
 import { getFileMimeType, parseOfficeAsync } from '../lib/uploads.js';
 import { createProjectDocumentFromBuffer } from '../projects/projectFiles.js';
@@ -629,5 +629,7 @@ export function registerDocumentRoutes(app) {
     createProjectDocumentFromBuffer: (...a) => createProjectDocumentFromBuffer(...a),
     getFileMimeType,
     webSourcesReady: () => webSourcesAvailable,
+    transcriptionReady: () => transcriptionAvailable,
+    transcriptionDetected,
   });
 }

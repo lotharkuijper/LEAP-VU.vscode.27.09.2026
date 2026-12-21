@@ -7,7 +7,8 @@
 // module alleen geladen wordt wanneer er daadwerkelijk een DOCX wordt verwerkt.
 
 let pdfjsPromise = null;
-function loadPdfjs() {
+/** pdf.js (legacy build, voor Node), één keer geladen. */
+export function loadPdfjs() {
   if (!pdfjsPromise) {
     pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs');
   }
