@@ -72,6 +72,8 @@ export const ADMIN_SECTIONS = [
     what: 'Aanvragen: medewerkers van de VU en Amsterdam UMC (@vu.nl, @amsterdamumc.nl) kunnen een account aanmaken zonder cursus en de beheerder vragen om toegang, eventueel met de cursussen waarin ze willen meekijken. De beheerder koppelt ze hier aan een cursus als docent of student (de medewerker krijgt een e-mail) en sluit de aanvraag af. De beheerder krijgt bij elke nieuwe aanvraag een e-mail.' },
   { tab: 'messages', labelKey: 'admin.tabs.messages', audience: 'admin', helpGroups: ['systemMessages'],
     what: 'Systeemberichten aan alle gebruikers, alle studenten, alle docenten of de leden van één cursus. Ze staan op het Dashboard tot iemand ze wegklikt of tot de einddatum; bij "Dashboard" in het menu staat zolang een rood uitroepteken. Eenrichtingsverkeer; de beheerder ziet alleen totalen (ontvangers, weggeklikt).' },
+  { tab: 'leap_feedback', labelKey: 'admin.tabs.leapFeedback', audience: 'admin', helpGroups: [],
+    what: 'De mening van studenten en docenten over LEAP: één smiley per maand op het Dashboard, desgewenst met een korte vragenlijst en een opmerking. Alleen de beheerder ziet dit overzicht, zonder namen; bij opmerkingen staat alleen de maand. Een opmerking mag alleen naar buiten als de schrijver "mag geciteerd worden" aanvinkte.' },
   { tab: 'settings', labelKey: 'admin.tabs.settings', audience: 'admin', helpGroups: ['chatAttachments', 'tokenBudget', 'canvasPlatforms'],
     what: 'Systeeminstellingen van LEAP, waaronder de hoofdschakelaar voor bijlagen in de chat (afbeeldingen en bestanden; standaard uit, noodrem voor alle cursussen) en het tokenbudget voor accounts uit open registratie (week- en daglimiet per account, noodrem voor alle open accounts samen).' },
 ];

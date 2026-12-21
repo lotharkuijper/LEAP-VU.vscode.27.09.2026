@@ -7,7 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { CoursePromptsPanel } from '../components/CoursePromptsPanel';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
-import { BarChart3, Users, UserPlus, BookOpen, Settings, Search, Trash2, RefreshCw, CheckCircle, XCircle, Loader2, FolderTree, Download, MessageSquareText, CreditCard as Edit2, Home, Plus, Globe, GraduationCap, SlidersHorizontal, Save, ChevronDown, ChevronRight, Sparkles, AlertTriangle, Library, ToggleRight, Megaphone, School, Images, Inbox } from 'lucide-react';
+import { BarChart3, Users, UserPlus, BookOpen, Settings, Search, Trash2, RefreshCw, CheckCircle, XCircle, Loader2, FolderTree, Download, MessageSquareText, CreditCard as Edit2, Home, Plus, Globe, GraduationCap, SlidersHorizontal, Save, ChevronDown, ChevronRight, Sparkles, AlertTriangle, Library, ToggleRight, Megaphone, School, Images, Inbox, Smile } from 'lucide-react';
 import type { Database } from '../lib/database.types';
 import { ImportsHubPanel } from '../components/ImportsHubPanel';
 import { QuizSourcesAdminPanel } from '../components/QuizSourcesAdminPanel';
@@ -20,6 +20,7 @@ import { ChatAttachmentsPlatformPanel } from './admin/ChatAttachmentsPlatformPan
 import { TokenBudgetPanel } from './admin/TokenBudgetPanel';
 import { CanvasPlatformsPanel } from './admin/CanvasPlatformsPanel';
 import { SystemMessagesAdminTab } from './admin/SystemMessagesAdminTab';
+import { LeapFeedbackAdminTab } from './admin/LeapFeedbackAdminTab';
 import { AnalyticsAdminTab } from '../features/analytics/AnalyticsAdminTab';
 import { MembersTab } from './admin/MembersTab';
 import { CourseTab } from './admin/CourseTab';
@@ -69,7 +70,7 @@ interface ChatbotPrompt {
 // oude links gaan naar de bijbehorende stap in Cursusmateriaal.
 const LEGACY_MATERIAL_TABS: Record<string, MaterialStep> = { documents: 'files', rag_beheer: 'processing', concepts: 'concepts' };
 
-const TAB_IDS = ['material', 'image_exercises', 'access_requests', 'users', 'members', 'course', 'courses', 'imports', 'quiz_sources', 'prompts', 'rag_settings', 'settings', 'projects_admin', 'analytics', 'course_features', 'messages'] as const;
+const TAB_IDS = ['material', 'image_exercises', 'access_requests', 'users', 'members', 'course', 'courses', 'imports', 'quiz_sources', 'prompts', 'rag_settings', 'settings', 'projects_admin', 'analytics', 'course_features', 'messages', 'leap_feedback'] as const;
 type TabType = typeof TAB_IDS[number];
 
 // Herindeling 2026-11-02: Leden (was Studenten uitnodigen + Beheer leden) en Cursus (was per
@@ -1084,6 +1085,7 @@ const tabs = [
   { id: 'course_features' as TabType, label: t('admin.tabs.courseFeatures'), icon: ToggleRight, show: isAdmin || isDocent },
   { id: 'analytics' as TabType, label: t('admin.tabs.analytics'), icon: BarChart3, show: isAdmin || isDocent },
   { id: 'messages' as TabType, label: t('admin.tabs.messages'), icon: Megaphone, show: isAdmin },
+  { id: 'leap_feedback' as TabType, label: t('admin.tabs.leapFeedback'), icon: Smile, show: isAdmin },
   { id: 'settings' as TabType, label: t('admin.tabs.settings'), icon: Settings, show: isAdmin },
 ].filter(tab => tab.show);
 
@@ -1722,6 +1724,7 @@ const tabGroups = [
           {activeTab === 'quiz_sources' && <QuizSourcesAdminPanel />}
           {activeTab === 'course_features' && <CourseFeaturesAdminTab />}
           {activeTab === 'messages' && isAdmin && <SystemMessagesAdminTab />}
+          {activeTab === 'leap_feedback' && isAdmin && <LeapFeedbackAdminTab />}
           {activeTab === 'access_requests' && isAdmin && <AccessRequestsAdmin />}
           {/* Leerniveaus (verdeling, alleen totalen) staan sinds 2026-10-26 onder Analytics. Ze horen
               niet bij de losse analytics-module; AdminPage geeft ze als `levels` mee. Wordt de module verwijderd, zet dan <LearningLevelsAdminTab /> hier los neer. */}

@@ -21,6 +21,7 @@ import { PORT } from '../lib/serverUrls.js';
 import { SUPERUSER_EMAIL, supabaseAdmin } from '../lib/supabase.js';
 import { registerMyDataRoutes } from '../account/myData.js';
 import { registerSystemMessageRoutes } from './systemMessages.js';
+import { registerLeapFeedbackRoutes } from '../feedback/leapFeedback.js';
 
 export function registerSystemRoutes(app) {
   app.get('/api/admin/backfill-project-doc-folder-links/status', (_req, res) => {
@@ -50,6 +51,8 @@ export function registerSystemRoutes(app) {
   // Ontwerphulp: optionele chatbot voor docenten in het beheer (server/system/designAssistant.js).
   // Systeemberichten van de beheerder op het Dashboard (server/system/systemMessages.js).
   registerSystemMessageRoutes(app, { supabaseAdmin, requireAuthUser, isLeapAdmin });
+  // Mening over LEAP: smileys op het Dashboard, overzicht alleen voor de beheerder.
+  registerLeapFeedbackRoutes(app, { supabaseAdmin, requireAuthUser, isLeapAdmin });
 
   registerDesignAssistantRoutes(app, {
     supabaseAdmin,

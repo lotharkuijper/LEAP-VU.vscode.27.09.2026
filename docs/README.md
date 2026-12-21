@@ -63,6 +63,7 @@ en daarnaast de modules met de eigenlijke regels. Die modules zijn zoveel mogeli
 | `server/achievements/` | Badges bij Ik leg uit en de Quiz | `learningBadges.js` |
 | `server/rag/` | Zoeken in het cursusmateriaal (RAG) | `routes.js` (o.a. `/api/embeddings`, zoekinstellingen), `search.js`, `chunking.js`, `crossLingual.js`, `queryExpansion.js`, `filePurpose.js`, `documentScope.js`, `ragFolder.js`, `contextCap.js` (gedeeld met de frontend), `courseContext.js` (context uit fragment-id's, alleen deze cursus) |
 | `server/studiecafe/` | Studiecafé (forum per cursus) en de e-mailmeldingen | `studiecafe.js`, `routes.js` |
+| `server/feedback/` | Mening over LEAP: smileys op het Dashboard, overzicht alleen voor de beheerder | `leapFeedback.js` |
 | `server/system/` | Gezondheidscheck, systeemberichten, Ontwerphulp | `routes.js` (`/api/health`), `systemMessages.js`, `designAssistant.js` |
 | `server/__tests__/` | Alle servertests (Vitest) | |
 
@@ -93,12 +94,13 @@ en daarnaast de modules met de eigenlijke regels. Die modules zijn zoveel mogeli
 |---|---|
 | `src/main.tsx`, `src/App.tsx` | Opstarten en de routes (welke pagina bij welk adres). |
 | `src/pages/` | Eén bestand per pagina: `ChatPage`, `ExplainPage`, `QuizPage`, `ProjectsPage`, `ProjectRoomPage`, `StudiecafePage`, `DashboardPage`, `AdminPage`, `CoursesAdminPage` (alleen doorverwijzing van het oude adres /admin/courses naar Beheer), `MyDataPage`, inlog- en activatiepagina's. |
-| `src/pages/admin/` | Tabbladen van Beheer (cursussen, cursus, leden, projecten, onderdelen aan/uit, systeemberichten, tokenbudget, Canvas, …). Een project inrichten in stappen: `ProjectsAdminTab.tsx` met `ProjectSetupSteps.tsx` (stappenbalk en controlelijst), `ProjectTaskStep.tsx`, `ProjectFeedbackSetup.tsx`, `ProjectGroupsStep.tsx`, `ProjectReadyStep.tsx`. |
+| `src/pages/admin/` | Tabbladen van Beheer (cursussen, cursus, leden, projecten, onderdelen aan/uit, systeemberichten, tokenbudget, Canvas, mening over LEAP (`LeapFeedbackAdminTab.tsx`, alleen beheerder), …). Een project inrichten in stappen: `ProjectsAdminTab.tsx` met `ProjectSetupSteps.tsx` (stappenbalk en controlelijst), `ProjectTaskStep.tsx`, `ProjectFeedbackSetup.tsx`, `ProjectGroupsStep.tsx`, `ProjectReadyStep.tsx`. |
 | `src/components/` | Herbruikbare onderdelen. Losse bestanden voor algemene stukken; submappen per gebied: |
 | `src/components/access/` | Welkom voor wie nog in geen cursus zit (`NoCourseWelcome.tsx`) en het beheertabblad Aanvragen (`AccessRequestsAdmin.tsx`); client `src/services/access.service.ts`. |
 | `src/components/material/` | De Cursusmateriaal-werkruimte (Bestanden, Verwerking, Begrippen, Klaar voor studenten, Leerlijn). |
 | `src/components/imageExercises/` | Het beheertabblad Beeldoefeningen (foto's, koppelen, kenmerken; client `src/services/image-exercises.service.ts`) en het speelbord voor studenten (`ImagePlay.tsx`, `PlayBoard.tsx`; client `src/services/image-play.service.ts`). |
 | `src/components/journal/` | `LearningOverview.tsx`: "Maak een leeroverzicht" in het leerdagboek (de student maakt, bewerkt en downloadt het zelf; documentopbouw en Word/PDF in `src/lib/learningOverviewDoc.ts`, de bibliotheek `docx` wordt pas bij klikken geladen). De docentinstelling staat in `src/pages/admin/CourseLearningOverviewSetting.tsx`. |
+| `src/components/feedback/` | `LeapFeedbackBar.tsx`: "Hoe vind je LEAP?" met drie smileys op het Dashboard, één keer per maand, met een korte vragenlijst (client `src/lib/leapFeedback.ts`). Let op: dit is de mening óver LEAP; feedback die LEAP op werk van studenten geeft (Ik leg uit, quiz, projecten) is iets anders, en `/feedback` is het leerdagboek. |
 | `src/components/help/` | `HelpTip`, `Tooltip`, `AdminHint`, `HelpToggle`: uitleg en "?"-knoppen. |
 | `src/components/ui/` | Bouwstenen zoals `ListRow`, `RowActions`, `alert-dialog`. |
 | `src/components/chat/`, `explain/`, `quiz/`, `concepts/`, `projects/`, `formula/`, `admin/` | Onderdelen voor dat ene gebied (bv. `chat/ChatGoal.tsx`, `formula/FormulaDialog.tsx`, `admin/DesignAssistant.tsx`). |
