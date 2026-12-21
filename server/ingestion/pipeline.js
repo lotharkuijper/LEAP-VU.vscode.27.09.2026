@@ -20,7 +20,7 @@ import {
 import { pgPool, supabaseAdmin } from '../lib/supabase.js';
 import { parseOfficeAsync } from '../lib/uploads.js';
 import { assignPdfPages } from './pdfPages.js';
-import { extractPdfPageTexts } from './pdfPageText.js';
+import { extractPdfPageTexts, loadPdfjs } from './pdfPageText.js';
 import {
   extractPptxStructured,
   fallbackChunks,
@@ -29,10 +29,13 @@ import {
   validateSections,
 } from './pptxExtract.js';
 import { ensureCourseRagFolderWith } from '../rag/ragFolder.js';
+import { transcriptionAvailable } from '../lib/schemaFlags.js';
+import { createModelTranscriber } from './pageTranscription.js';
 import {
   processDocxCore as processDocxCoreImpl,
   processPlainRagDocument as processPlainRagDocumentImpl,
   processPptxCore as processPptxCoreImpl,
+  processTranscribedPdf as processTranscribedPdfImpl,
 } from './ragProcessing.js';
 
 // LLM-chunking van één venster dia's. Retourneert genormaliseerde secties of
@@ -226,7 +229,7 @@ export async function processRagDocumentById(documentId, lang = 'nl', file = nul
   if (!AZURE_EMBEDDINGS_READY) throw new Error(EMBEDDINGS_NOT_CONFIGURED_MSG);
   const { data: row, error: docErr } = await supabaseAdmin
     .from('documents')
-    .select('id, title, filename, file_path, bucket, mime_type, file_type, folder_id')
+    .select(`id, title, filename, file_path, bucket, mime_type, file_type, folder_id${transcriptionAvailable ? ', read_mode' : ''}`)
     .eq('id', documentId)
     .maybeSingle();
   // Een echte query-fout (transiënt PostgREST-probleem of verouderde schema-cache)
@@ -236,6 +239,17 @@ export async function processRagDocumentById(documentId, lang = 'nl', file = nul
   if (!row) throw new Error('Document niet gevonden');
   const doc = file ? { ...row, ...file, previous_path: row.file_path } : row;
   const ext = (doc.file_type || '').toLowerCase().replace(/^\./, '');
+  if (doc.read_mode === 'transcribe' && ext === 'pdf') {
+    if (!AZURE_CHAT_READY) throw new Error('Overtypen kan niet: er is geen taalmodel ingesteld');
+    return processTranscribedPdfImpl(doc, {
+      supabaseAdmin,
+      pgPool,
+      embedTextsServer,
+      callModel: createModelTranscriber({ openaiChatCompletion, model: OPENAI_MODEL, chatModelParams }),
+      loadPdfjs,
+      log: (m) => console.log(m),
+    });
+  }
   if (ext === 'pptx') return processPptxCore(doc, null, lang);
   if (DOCX_PAGED_EXT.has(ext)) return processDocxCore(doc, null);
   return processPlainRagDocument(doc, null);

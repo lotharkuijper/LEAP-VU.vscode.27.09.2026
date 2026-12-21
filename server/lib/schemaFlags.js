@@ -120,6 +120,27 @@ export async function detectWebSources() {
   }
 }
 
+// Overgetypte pdf's (migratie 20261221100000_document_transcription): zonder
+// de migratie leest LEAP elke pdf zoals voorheen en kan een boek niet worden ingelezen.
+export let transcriptionAvailable = false;
+let settleTranscription;
+/** Vervult met transcriptionAvailable zodra de detectie bij het starten klaar is. */
+export const transcriptionDetected = new Promise((resolve) => { settleTranscription = resolve; });
+
+export async function detectDocumentTranscription() {
+  if (!supabaseAdmin) { settleTranscription(false); return; }
+  try {
+    const { error } = await supabaseAdmin.from('document_page_transcripts').select('page').limit(1);
+    const { error: colErr } = await supabaseAdmin.from('documents').select('read_mode').limit(1);
+    transcriptionAvailable = !error && !colErr;
+    console.log(`[API Server] overtypen van pdf's: ${transcriptionAvailable ? 'beschikbaar' : 'niet gemigreerd — boeken inlezen staat uit'}`);
+  } catch (e) {
+    transcriptionAvailable = false;
+    console.warn('[API Server] overtypen-detectie mislukt:', e.message);
+  }
+  settleTranscription(transcriptionAvailable);
+}
+
 // =============================================================================
 // Task #57 — Beheer voor 3 quiz-bronnen (RAG, ItemBank, LLM-creatief)
 // =============================================================================

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Upload, Loader2, Trash2, X, Globe, AlertTriangle, EyeOff, RotateCcw, Video } from 'lucide-react';
+import { Upload, Loader2, Trash2, X, Globe, AlertTriangle, EyeOff, RotateCcw, Video, BookOpen } from 'lucide-react';
 import { useLanguage } from '../../i18n';
 import {
   uploadCourseFile,
@@ -26,6 +26,7 @@ import { FileReadResult } from './FileReadResult';
 import { UploadDuplicates } from './UploadDuplicates';
 import { WebImportPanel } from '../WebImportPanel';
 import { YouTubeImportPanel } from './YouTubeImportPanel';
+import { BookImportPanel } from './BookImportPanel';
 import { isYouTubeUrl } from '../../../server/ingestion/youtubeImport.js';
 import { HelpTip } from '../help/HelpTip';
 import { Tooltip } from '../help/Tooltip';
@@ -83,6 +84,7 @@ export function FilesStep({
   const [dragOver, setDragOver] = useState(false);
   const [addingWebsite, setAddingWebsite] = useState(false);
   const [addingVideo, setAddingVideo] = useState(false);
+  const [addingBook, setAddingBook] = useState(false);
 
   // Pagina's van een bekende websitebron staan onder die bron, niet als losse rij.
   const sourceIds = useMemo(() => new Set(webSources.map(s => s.id)), [webSources]);
@@ -272,7 +274,12 @@ export function FilesStep({
 
   const statusBadge = (f: CourseFile) => {
     if (f.processing_status === 'processing' || f.processing_status === 'pending') {
-      return <span className="inline-flex items-center gap-1 text-xs text-sky-700"><Loader2 className="w-3 h-3 animate-spin" />{t('material.files.status.processing')}</span>;
+      return (
+        <span className="inline-flex items-center gap-1 text-xs text-sky-700">
+          <Loader2 className="w-3 h-3 animate-spin" />
+          {f.transcription ? t('material.files.transcribing', { n: String(f.transcription.pagesDone) }) : t('material.files.status.processing')}
+        </span>
+      );
     }
     if (f.processing_status === 'failed') {
       return <span className="inline-flex items-center gap-1 text-xs text-red-700"><AlertTriangle className="w-3 h-3" />{t('material.files.status.failed')}</span>;
@@ -308,6 +315,15 @@ export function FilesStep({
             >
               <Video className="w-4 h-4" />
               {t('material.youtube.add')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddingBook(true)}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-sm font-medium border border-sky-300 text-sky-800 bg-white hover:bg-sky-50"
+              data-testid="button-add-book"
+            >
+              <BookOpen className="w-4 h-4" />
+              {t('material.book.add')}
             </button>
           </span>
         </div>
@@ -504,6 +520,12 @@ export function FilesStep({
                         {f.file_size ? <span>{formatBytes(f.file_size)}</span> : null}
                         {statusBadge(f)}
                       </div>
+                      {f.processing_status === 'completed' && f.transcription && f.transcription.uncertainPages.length > 0 && (
+                        <p className="mt-1 text-xs text-amber-700 flex items-start gap-1" data-testid={`text-uncertain-pages-${f.id}`}>
+                          <AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />
+                          {t('material.files.uncertainPages', { pages: f.transcription.uncertainPages.join(', ') })}
+                        </p>
+                      )}
                     </div>
                     <FileActions
                       file={f}
@@ -558,6 +580,25 @@ export function FilesStep({
               </Tooltip>
             </div>
             <YouTubeImportPanel courseId={courseId} onImported={() => onChanged()} />
+          </div>
+        </div>
+      )}
+
+      {/* Boek of pdf met formules toevoegen */}
+      {addingBook && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-start sm:items-center justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="title-add-book" data-testid="dialog-add-book">
+          <div className="chic-card max-w-3xl w-full p-6 space-y-4 my-8">
+            <div className="flex items-start justify-between gap-3">
+              <h3 id="title-add-book" className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-sky-600" />{t('material.book.addTitle')}
+              </h3>
+              <Tooltip label={t('material.files.cancel')} side="bottom">
+                <button type="button" onClick={() => setAddingBook(false)} className="p-1 rounded-lg hover:bg-gray-100" data-testid="button-close-add-book">
+                  <X className="w-5 h-5" />
+                </button>
+              </Tooltip>
+            </div>
+            <BookImportPanel courseId={courseId} onImported={() => onChanged()} />
           </div>
         </div>
       )}

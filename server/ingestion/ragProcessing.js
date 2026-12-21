@@ -1,5 +1,7 @@
 import { sanitizeText, sanitizeMetadata } from '../lib/sanitizeText.js';
 import { buildEmbedInput } from '../rag/chunking.js';
+import { chunkMarkdown } from '../rag/markdownChunking.js';
+import { assembleMarkdown, transcribePdf } from './pageTranscription.js';
 
 // RAG-documentverwerking (pptx + platte tekst), losgekoppeld van server/index.js
 // zodat de fail-safe (status → 'failed' bij een fout) zonder draaiende Express-
@@ -419,7 +421,9 @@ export async function processPlainRagDocument(doc, openaiKey, deps = {}) {
       throw e;
     }
 
-    const chunkTexts = chunkPlainText(text);
+    // Markdown langs de kopjes, zodat formules en afleidingen heel blijven (2026-12-21).
+    const mdChunks = ext === 'md' ? chunkMarkdown(text) : null;
+    const chunkTexts = mdChunks ? mdChunks.map((c) => c.text) : chunkPlainText(text);
     if (!chunkTexts.length) {
       const e = new Error('Geen chunks geproduceerd');
       e.status = 422;
@@ -427,7 +431,7 @@ export async function processPlainRagDocument(doc, openaiKey, deps = {}) {
     }
 
     // Koppel chunks aan paginanummer(s) als we per-pagina PDF-tekst hebben.
-    const chunkObjs = chunkTexts.map((t) => ({ text: t, metadata: {} }));
+    const chunkObjs = chunkTexts.map((t, i) => ({ text: t, metadata: mdChunks ? { section: mdChunks[i].metadata.section } : {} }));
     if (paged && typeof assignPdfPages === 'function') {
       try {
         assignPdfPages(pageTexts, chunkObjs);
@@ -441,6 +445,7 @@ export async function processPlainRagDocument(doc, openaiKey, deps = {}) {
     let pagesAssigned = 0;
     const rows = chunkObjs.map((c, i) => {
       const metadata = { source: ext || 'text' };
+      if (c.metadata.section) metadata.section = c.metadata.section;
       if (c.metadata.pageStart != null) {
         metadata.pageStart = c.metadata.pageStart;
         metadata.pageEnd = c.metadata.pageEnd ?? c.metadata.pageStart;
@@ -462,6 +467,61 @@ export async function processPlainRagDocument(doc, openaiKey, deps = {}) {
     return { totalChunks: rows.length, paged, pagesAssigned };
   } catch (err) {
     await markFailed();
+    throw err;
+  }
+}
+
+// Een pdf die overgetypt wordt ingelezen (documents.read_mode = 'transcribe',
+// 2026-12-21): het taalmodel typt elke pagina over naar Markdown met LaTeX
+// (pageTranscription.js) en die tekst wordt langs de kopjes geknipt. Elke pagina
+// gaat meteen naar document_page_transcripts: opnieuw inlezen of een herstart
+// gaat verder waar het was en kost niets extra.
+export async function processTranscribedPdf(doc, deps = {}) {
+  const { supabaseAdmin, pgPool, embedTextsServer, callModel, loadPdfjs, log = () => {} } = deps;
+  const documentId = doc.id;
+  try {
+    if (!doc.file_path || !doc.bucket) throw Object.assign(new Error('Document heeft geen opgeslagen bestand om te verwerken'), { status: 400 });
+    const { data: blob, error: dlErr } = await supabaseAdmin.storage.from(doc.bucket).download(doc.file_path);
+    if (dlErr || !blob) throw Object.assign(new Error(`Kon bestand niet downloaden: ${dlErr?.message || 'onbekend'}`), { status: 500 });
+    const buffer = Buffer.from(await blob.arrayBuffer());
+
+    // Een nieuwe versie van het bestand: de pagina's van de oude tellen niet meer.
+    // De oude fragmenten blijven tot de nieuwe klaar zijn (persistChunksAtomic).
+    if (doc.previous_path && doc.previous_path !== doc.file_path) {
+      await pgPool.query('DELETE FROM document_page_transcripts WHERE document_id = $1', [documentId]);
+    }
+    const { rows: saved } = await pgPool.query(
+      'SELECT page, markdown, uncertain FROM document_page_transcripts WHERE document_id = $1', [documentId]);
+    const done = new Map(saved.map((p) => [p.page, { markdown: p.markdown, uncertain: p.uncertain }]));
+
+    const pages = await transcribePdf(buffer, {
+      done,
+      callModel,
+      loadPdfjs,
+      save: (page, result) => pgPool.query(
+        `INSERT INTO document_page_transcripts (document_id, page, markdown, uncertain) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (document_id, page) DO UPDATE SET markdown = EXCLUDED.markdown, uncertain = EXCLUDED.uncertain, created_at = now()`,
+        [documentId, page, sanitizeText(result.markdown), result.uncertain]),
+    });
+
+    const chunks = chunkMarkdown(assembleMarkdown(pages));
+    if (!chunks.length) throw Object.assign(new Error('Geen leesbare tekst gevonden in dit bestand'), { status: 422 });
+    const embeddings = await embedTextsServer(chunks.map((c) => buildEmbedInput(doc.title, c.text)), null);
+    const rows = chunks.map((c, i) => {
+      const metadata = { source: 'pdf', transcribed: true, section: c.metadata.section };
+      if (c.metadata.pageStart != null) {
+        metadata.pageStart = c.metadata.pageStart;
+        metadata.pageEnd = c.metadata.pageEnd;
+        metadata.pageNumber = c.metadata.pageStart;
+      }
+      return { document_id: documentId, content: sanitizeText(c.text), embedding: embeddings[i], chunk_index: i, metadata: sanitizeMetadata(metadata) };
+    });
+    await persistChunksAtomic({ documentId, rows, beforeCommit: doc.beforeCommit, deps: { supabaseAdmin, pgPool } });
+    const uncertain = pages.filter((p) => p.uncertain).map((p) => p.page);
+    log(`[process-transcribed] doc=${documentId} pages=${pages.length} uncertain=${uncertain.length} chunks=${rows.length}`);
+    return { totalChunks: rows.length, paged: true, pagesAssigned: rows.length, uncertainPages: uncertain };
+  } catch (err) {
+    try { await supabaseAdmin.from('documents').update({ processing_status: 'failed' }).eq('id', documentId); } catch { /* best effort */ }
     throw err;
   }
 }

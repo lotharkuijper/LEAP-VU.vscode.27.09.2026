@@ -137,3 +137,16 @@ export function createDocumentReader({ supabaseAdmin, pgPool, processRagDocument
     },
   };
 }
+
+/**
+ * Na een herstart van de server: overgetypte documenten die nog bezig waren,
+ * gaan verder. Wat al overgetypt was, staat in document_page_transcripts.
+ */
+export async function resumeTranscriptions({ pgPool, reader }) {
+  const { rows } = await pgPool.query(
+    "SELECT id FROM documents WHERE read_mode = 'transcribe' AND processing_status IN ('pending', 'processing') ORDER BY created_at",
+  );
+  for (const r of rows) reader.enqueue(r.id);
+  if (rows.length) console.log(`[transcribe] ${rows.length} overgetypt(e) document(en) gaan verder na de herstart`);
+  return rows.length;
+}
