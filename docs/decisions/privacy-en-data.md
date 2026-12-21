@@ -55,6 +55,12 @@ Why: students who know the teacher reads along ask different questions. Privacy 
 - My data (`/my-data`, `server/account/myData.js`, routes `/api/me/export` and `/api/me/delete-account`): download everything as JSON, a printable learning record (`src/lib/learningDossier.ts`), and self-service account deletion (confirm with own email; not for admins).
   - New tables with a user column must be listed in `EXPORT_SOURCES` or `NOT_EXPORTED`; `server/__tests__/myData.test.js` checks this.
 
+### Opinion about LEAP (2026-12-21, product owner)
+- On the Dashboard (bottom left) students and teachers can give one smiley per calendar month (not good / okay / good). Only after that click, and only if they want, a short questionnaire follows: four statements on a 1–5 scale, which parts they use, and an open comment. The window never opens by itself.
+- Table `leap_feedback` (server only: RLS on, no policies, revoked for anon/authenticated). `user_id` is kept only to allow one vote per month, to let users complete their own vote, for My data and for deleting with the account. No course is stored.
+- Only the LEAP administrator sees the overview (Beheer → Feedback), without names or user ids. Teachers never see it; they have their own analytics. A comment may be used outside LEAP (for example to convince boards) only when its writer ticked "may be quoted".
+- Not research data: research goes through focus groups with consent. Code: `server/feedback/leapFeedback.js`, tests `server/__tests__/leapFeedback.test.js`.
+
 ## Analytics and token budget
 
 ### Analytics (tab "Analytics", since 2026-10-09)

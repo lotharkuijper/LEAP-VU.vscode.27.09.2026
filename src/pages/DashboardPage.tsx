@@ -1,4 +1,5 @@
 import { SystemMessages } from '../components/SystemMessages';
+import { LeapFeedbackBar } from '../components/feedback/LeapFeedbackBar';
 import { useSystemMessages } from '../lib/systemMessages';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -653,6 +654,9 @@ export function DashboardPage() {
           </Link>
         </section>
       )}
+
+      {/* Mening over LEAP: linksonder, één keer per maand (server/feedback/leapFeedback.js) */}
+      <LeapFeedbackBar />
     </div>
   );
 }

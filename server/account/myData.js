@@ -24,6 +24,7 @@ export const EXPORT_SOURCES = [
   { table: 'open_accounts', column: 'user_id', label: 'aangemeld via open registratie' },
   { table: 'token_usage', column: 'user_id', label: 'AI-verbruik per dag (tokens)' },
   { table: 'system_message_dismissals', column: 'user_id', label: 'weggeklikte systeemberichten' },
+  { table: 'leap_feedback', column: 'user_id', label: 'jouw mening over LEAP' },
   { table: 'student_course_levels', column: 'user_id', label: 'leerniveaus' },
   { table: 'student_achievements', column: 'user_id', label: 'prestaties' },
   { table: 'learning_journal_entries', column: 'user_id', label: 'leerdagboek' },
