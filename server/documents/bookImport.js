@@ -14,7 +14,9 @@
 export const BOOK_MAX_BYTES = 200 * 1024 * 1024;
 export const BOOK_MAX_PAGES = 2000;
 // Een hoofdstuk wordt een eigen bestand in de opslag; daarboven wordt het opgedeeld.
-export const PART_MAX_BYTES = 18 * 1024 * 1024;
+// De opslag voor leerstof neemt tot 50 MB aan (migratie 20261221110000). Elk deel
+// neemt de ingebedde lettertypen van het boek mee, dus kleiner knippen helpt niet altijd.
+export const PART_MAX_BYTES = 45 * 1024 * 1024;
 export const FALLBACK_BLOCK_PAGES = 30;
 const PENDING_TTL_MS = 30 * 60 * 1000;
 // Wachtende boeken staan in het geheugen: samen hooguit dit veel.

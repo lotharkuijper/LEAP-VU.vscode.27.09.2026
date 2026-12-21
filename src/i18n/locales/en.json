@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Choose at least one part.",
   "material.book.error.busy": "A book is already being processed. Try again in a few minutes.",
   "material.book.error.failed": "The book could not be imported. Please try again.",
+  "material.book.someFailed": "Not imported: {list}. Try those parts again later with the same file.",
   "material.files.transcribing": "being transcribed: {n} pages done",
   "material.files.uncertainPages": "Check page {pages} of this file: there the rounds disagreed about a formula, or text is missing.",
   "material.youtube.intro": "LEAP uses what is said in the video, just like the text of a document. In the chat, the student gets a reference to the right moment in the video. LEAP does not fill in anything that is only visible on screen: it sends the student to the video for that.",

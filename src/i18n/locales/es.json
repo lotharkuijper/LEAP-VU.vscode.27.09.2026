@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Elige al menos una parte.",
   "material.book.error.busy": "Ya se está procesando un libro. Inténtalo de nuevo en unos minutos.",
   "material.book.error.failed": "No se ha podido importar el libro. Inténtalo de nuevo.",
+  "material.book.someFailed": "No se pudo: {list}. Intenta esos elementos de nuevo más tarde con el mismo archivo.",
   "material.files.transcribing": "se está transcribiendo: {n} páginas listas",
   "material.files.uncertainPages": "Revisa la página {pages} de este archivo: allí las rondas no coincidieron en una fórmula, o falta texto.",
   "material.youtube.intro": "LEAP usa lo que se dice en el vídeo, igual que el texto de un documento. En el chat, el estudiante recibe una referencia al momento correcto del vídeo. Lo que solo se ve en pantalla LEAP no lo completa por sí mismo: envía al estudiante al vídeo.",

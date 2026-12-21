@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Wähle mindestens einen Teil aus.",
   "material.book.error.busy": "Es wird bereits ein Buch verarbeitet. Versuche es in ein paar Minuten erneut.",
   "material.book.error.failed": "Das Buch konnte nicht eingelesen werden. Versuche es erneut.",
+  "material.book.someFailed": "Nicht gelungen: {list}. Versuche diese Elemente später erneut mit derselben Datei.",
   "material.files.transcribing": "wird abgetippt: {n} Seiten fertig",
   "material.files.uncertainPages": "Überprüfe Seite {pages} dieser Datei: Dort waren sich die Durchläufe bei einer Formel nicht einig oder es fehlt Text.",
   "material.youtube.intro": "LEAP verwendet das, was im Video gesagt wird, genauso wie den Text eines Dokuments. Im Chat erhält der Student einen Verweis auf die passende Stelle im Video. Was nur im Bild zu sehen ist, ergänzt LEAP nicht selbst: Dafür verweist es den Studenten auf das Video.",

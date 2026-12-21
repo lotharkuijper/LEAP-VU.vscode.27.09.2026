@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "請至少揀一個部分。",
   "material.book.error.busy": "已有一本書處理緊。請幾分鐘後再試。",
   "material.book.error.failed": "無法讀取本書。請再試一次。",
+  "material.book.someFailed": "未能完成：{list}。請稍後用同一個檔案再試呢啲部分。",
   "material.files.transcribing": "正在轉錄：{n} 頁已完成",
   "material.files.uncertainPages": "請檢查呢個檔案嘅第 {pages} 頁：各輪次對某條公式意見不一致，或者有文字缺漏。",
   "material.youtube.intro": "LEAP 會使用影片入面講嘅內容，就好似使用文件文字一樣。學生喺聊天入面會收到指向影片正確時間點嘅引用。淨係畫面上睇到嘅內容，LEAP 唔會自行補充：佢會引導學生去睇影片。",

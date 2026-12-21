@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Scegli almeno una sezione.",
   "material.book.error.busy": "Un libro è già in fase di elaborazione. Riprova tra qualche minuto.",
   "material.book.error.failed": "Non è stato possibile acquisire il libro. Riprova.",
+  "material.book.someFailed": "Non riuscito: {list}. Riprova più tardi quelle parti con lo stesso file.",
   "material.files.transcribing": "trascrizione in corso: {n} pagine completate",
   "material.files.uncertainPages": "Controlla la pagina {pages} di questo file: i passaggi non erano concordi su una formula, oppure manca del testo.",
   "material.youtube.intro": "LEAP usa ciò che viene detto nel video, proprio come il testo di un documento. Nella chat, lo studente riceve un riferimento al momento giusto del video. Ciò che si vede solo nell’immagine LEAP non lo integra da solo: indirizza lo studente al video.",

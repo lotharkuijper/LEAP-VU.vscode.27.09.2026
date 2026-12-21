@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Wybierz co najmniej jeden element.",
   "material.book.error.busy": "Książka jest już przetwarzana. Spróbuj ponownie za kilka minut.",
   "material.book.error.failed": "Nie udało się wczytać książki. Spróbuj ponownie.",
+  "material.book.someFailed": "Nie udało się: {list}. Spróbuj ponownie przesłać te elementy później z tym samym plikiem.",
   "material.files.transcribing": "przepisywanie: {n} stron gotowych",
   "material.files.uncertainPages": "Sprawdź stronę {pages} tego pliku: etapy nie zgadzały się co do wzoru albo brakuje tekstu.",
   "material.youtube.intro": "LEAP używa tego, co jest mówione w filmie, tak jak tekstu dokumentu. W czacie student otrzyma odnośnik do właściwego momentu w filmie. Tego, co widać tylko na ekranie, LEAP sam nie uzupełnia: kieruje studenta do filmu.",

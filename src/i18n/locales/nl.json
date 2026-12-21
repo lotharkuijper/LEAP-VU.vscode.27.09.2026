@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Kies minstens één onderdeel.",
   "material.book.error.busy": "Er wordt al een boek verwerkt. Probeer het over een paar minuten opnieuw.",
   "material.book.error.failed": "Het boek kon niet worden ingelezen. Probeer het opnieuw.",
+  "material.book.someFailed": "Niet gelukt: {list}. Probeer die onderdelen later opnieuw met hetzelfde bestand.",
   "material.files.transcribing": "wordt overgetypt: {n} pagina's klaar",
   "material.files.uncertainPages": "Controleer pagina {pages} van dit bestand: daar waren de rondes het niet eens over een formule, of ontbreekt er tekst.",
   "material.youtube.intro": "LEAP gebruikt wat er in de video gezegd wordt, net als de tekst van een document. In de chat krijgt de student een verwijzing naar het juiste moment in de video. Wat alleen in beeld te zien is, vult LEAP niet zelf in: daar stuurt het de student naar de video.",

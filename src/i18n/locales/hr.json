@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Odaberi barem jedan dio.",
   "material.book.error.busy": "Knjiga se već obrađuje. Pokušaj ponovno za nekoliko minuta.",
   "material.book.error.failed": "Knjigu nije bilo moguće učitati. Pokušaj ponovno.",
+  "material.book.someFailed": "Nije uspjelo: {list}. Pokušaj te dijelove kasnije ponovno s istom datotekom.",
   "material.files.transcribing": "prepisuje se: {n} stranica gotovo",
   "material.files.uncertainPages": "Provjeri stranicu {pages} ove datoteke: tamo se krugovi nisu složili oko formule ili nedostaje tekst.",
   "material.youtube.intro": "LEAP koristi ono što se govori u videu, baš kao i tekst dokumenta. U chatu student dobiva uputu na pravi trenutak u videu. Ono što je vidljivo samo na slici LEAP ne dopunjava sam: za to upućuje studenta na video.",

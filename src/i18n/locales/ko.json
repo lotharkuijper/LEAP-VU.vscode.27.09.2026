@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "최소 한 가지 항목을 선택해.",
   "material.book.error.busy": "이미 책을 처리 중이야. 몇 분 후에 다시 시도해 줘.",
   "material.book.error.failed": "책을 불러올 수 없었어. 다시 시도해 줘.",
+  "material.book.someFailed": "실패함: {list}. 나중에 같은 파일로 해당 항목을 다시 시도해 봐.",
   "material.files.transcribing": "입력 중: {n}페이지 완료",
   "material.files.uncertainPages": "이 파일의 {pages}페이지를 확인해: 라운드들이 수식에 대해 의견이 일치하지 않았거나 텍스트가 누락됐어.",
   "material.youtube.intro": "LEAP은 문서의 텍스트처럼 동영상에서 말한 내용을 사용해. 채팅에서 학생은 동영상의 해당 시점으로 연결되는 참조를 받게 돼. 화면에만 보이는 내용은 LEAP이 스스로 보완하지 않고, 학생을 해당 동영상으로 안내해.",

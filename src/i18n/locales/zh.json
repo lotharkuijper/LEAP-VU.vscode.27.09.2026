@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "请至少选择一个部分。",
   "material.book.error.busy": "已有一本书正在处理中。请几分钟后重试。",
   "material.book.error.failed": "无法读取该书。请重试。",
+  "material.book.someFailed": "未成功：{list}。请稍后使用同一文件重试这些部分。",
   "material.files.transcribing": "正在转录：已完成 {n} 页",
   "material.files.uncertainPages": "请检查此文件的第 {pages} 页：各轮次对某个公式的判断不一致，或有文本缺失。",
   "material.youtube.intro": "LEAP 会使用视频中说的话，就像使用文档中的文本一样。在聊天中，学生会收到指向视频中相应时间点的引用。只在画面中出现的内容，LEAP 不会自行补充：它会把学生引导到视频中的相应位置。",

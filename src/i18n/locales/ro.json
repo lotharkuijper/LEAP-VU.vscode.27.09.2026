@@ -3450,6 +3450,7 @@
   "material.book.error.nothingChosen": "Alege cel puțin o secțiune.",
   "material.book.error.busy": "O carte este deja în curs de procesare. Încearcă din nou peste câteva minute.",
   "material.book.error.failed": "Cartea nu a putut fi importată. Încearcă din nou.",
+  "material.book.someFailed": "Nu a reușit: {list}. Încearcă din nou acele componente mai târziu cu același fișier.",
   "material.files.transcribing": "se transcrie: {n} pagini gata",
   "material.files.uncertainPages": "Verifică pagina {pages} din acest fișier: rundele nu au fost de acord asupra unei formule sau lipsește text.",
   "material.youtube.intro": "LEAP folosește ce se spune în video, la fel ca textul unui document. În chat, studentul primește o trimitere la momentul potrivit din video. Ce se vede doar în imagine LEAP nu completează automat: pentru asta îl trimite pe student la video.",

@@ -93,27 +93,35 @@ export function registerBookRoutes(app, deps) {
       const source = await PDFDocument.load(book.buffer, { ignoreEncryption: true });
       const { folderId } = await ensureCourseRagFolder(courseId, await courseName(courseId), auth.user.id);
       const bookTitle = book.proposal.title || book.filename.replace(/\.pdf$/i, '');
+      const failed = [];
       for (const ch of chapters) {
-        const parts = await extractPages(source, ch.start, ch.end, { PDFDocument });
-        for (const [i, part] of parts.entries()) {
-          const title = `${bookTitle} – ${ch.title}${parts.length > 1 ? ` (${i + 1}/${parts.length})` : ''}`.slice(0, 250);
-          const filename = `${safeName(title)}.pdf`;
-          const filePath = `${folderId}/${Date.now()}_${crypto.randomUUID().slice(0, 8)}_${filename}`;
-          const { error: upErr } = await supabaseAdmin.storage.from('rag_sources').upload(filePath, part.bytes, { contentType: storageMime('pdf'), upsert: false });
-          if (upErr) throw new Error(`opslag: ${upErr.message}`);
-          const inserted = await pgPool.query(
-            `INSERT INTO documents (title, filename, file_path, file_type, file_size, folder_id, bucket, mime_type,
-                uploaded_by, processing_status, total_chunks, purpose, purpose_confirmed_at, read_mode)
-             VALUES ($1,$2,$3,'pdf',$4,$5,'rag_sources',$6,$7,'processing',0,'course_material',now(),'transcribe') RETURNING id`,
-            [title, filename, filePath, part.bytes.length, folderId, storageMime('pdf'), auth.user.id],
-          );
-          const id = inserted.rows[0]?.id;
-          if (id) created.push({ id, title, pages: part.end - part.start + 1 });
+        // Lukt één hoofdstuk niet, dan gaan de andere toch door.
+        try {
+          const parts = await extractPages(source, ch.start, ch.end, { PDFDocument });
+          for (const [i, part] of parts.entries()) {
+            const title = `${bookTitle} – ${ch.title}${parts.length > 1 ? ` (${i + 1}/${parts.length})` : ''}`.slice(0, 250);
+            const filename = `${safeName(title)}.pdf`;
+            const filePath = `${folderId}/${Date.now()}_${crypto.randomUUID().slice(0, 8)}_${filename}`;
+            const { error: upErr } = await supabaseAdmin.storage.from('rag_sources').upload(filePath, part.bytes, { contentType: storageMime('pdf'), upsert: false });
+            if (upErr) throw new Error(`opslag: ${upErr.message}`);
+            const inserted = await pgPool.query(
+              `INSERT INTO documents (title, filename, file_path, file_type, file_size, folder_id, bucket, mime_type,
+                  uploaded_by, processing_status, total_chunks, purpose, purpose_confirmed_at, read_mode)
+               VALUES ($1,$2,$3,'pdf',$4,$5,'rag_sources',$6,$7,'processing',0,'course_material',now(),'transcribe') RETURNING id`,
+              [title, filename, filePath, part.bytes.length, folderId, storageMime('pdf'), auth.user.id],
+            );
+            const id = inserted.rows[0]?.id;
+            if (id) created.push({ id, title, pages: part.end - part.start + 1 });
+          }
+        } catch (err) {
+          console.error(`[books] hoofdstuk "${ch.title}" niet aangemaakt:`, err?.message || err);
+          failed.push(ch.title);
         }
       }
+      if (!created.length) throw new Error('geen enkel hoofdstuk aangemaakt');
       for (const d of created) reader.enqueue(d.id);
       await markDocsChanged(courseId);
-      return res.json({ documents: created });
+      return res.json({ documents: created, failed });
     } catch (err) {
       console.error('[books] hoofdstukken niet aangemaakt:', err?.message || err);
       // Wat al is aangemaakt, wordt gewoon ingelezen. Is er nog niets, dan kan de

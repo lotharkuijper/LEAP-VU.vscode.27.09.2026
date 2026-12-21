@@ -325,7 +325,7 @@ export async function uploadBook(courseId: string, file: File, onProgress: (shar
 
 /** Lees de gekozen hoofdstukken in; elk wordt een eigen bestand dat overgetypt wordt. */
 export const confirmBook = (courseId: string, token: string, chapters: Array<Pick<BookChapter, 'on' | 'title'>>) =>
-  request<{ documents: Array<{ id: string; title: string; pages: number }> }>(`/api/admin/course-files/${courseId}/books/${token}`, {
+  request<{ documents: Array<{ id: string; title: string; pages: number }>; failed?: string[] }>(`/api/admin/course-files/${courseId}/books/${token}`, {
     method: 'POST',
     body: JSON.stringify({ chapters }),
   });

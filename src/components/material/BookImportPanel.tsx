@@ -33,6 +33,7 @@ export function BookImportPanel({ courseId, onImported }: { courseId: string; on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<number | null>(null);
+  const [failed, setFailed] = useState<string[]>([]);
 
   const errorText = (err: unknown) => {
     const code = err instanceof CourseFilesError ? err.code : undefined;
@@ -67,6 +68,7 @@ export function BookImportPanel({ courseId, onImported }: { courseId: string; on
     try {
       const r = await confirmBook(courseId, proposal.token, chapters.map((c) => ({ on: c.on, title: c.title })));
       setDone(r.documents.length);
+      setFailed(r.failed ?? []);
       setProposal(null);
       onImported();
     } catch (err) {
@@ -82,6 +84,9 @@ export function BookImportPanel({ courseId, onImported }: { courseId: string; on
     return (
       <div className="space-y-3" data-testid="book-import-done">
         <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{t('material.book.done', { n: String(done) })}</p>
+        {failed.length > 0 && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800" role="alert" data-testid="text-book-failed">{t('material.book.someFailed', { list: failed.join(', ') })}</p>
+        )}
         <AdminHint variant="tip">{t('material.book.checkTip')}</AdminHint>
       </div>
     );
